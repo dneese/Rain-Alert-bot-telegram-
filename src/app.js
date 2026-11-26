@@ -4,11 +4,11 @@
 
 import { t, normalizeLang } from './i18n/index.js';
 import {
-  mainMenu, forecastMenu, alertsMenu, locationsMenu, locationInfoMenu,
+  mainMenu, notifMenu, locationsMenu, locationInfoMenu,
   settingsMenu, languageMenu, intervalMenu, leadMenu, silenceMenu, backMenu, owmMenu,
 } from './menu.js';
-import { ensureTopics } from './topics.js';
 import { refreshChat } from './alerts/runner.js';
+import { kindTitle } from './alerts/overview.js';
 import {
   buildDashboard, buildSettingsScreen, buildLocationsScreen, buildOwmScreen,
   buildNowcastScreen, buildAboutScreen, buildHelpScreen, SEV_ICON,
@@ -38,27 +38,34 @@ function maskKey(key) {
 }
 
 // Актуальний стан по локаціях — із кешу прогнозу в D1 (без запиту до API).
-async function dashboardRows(store, cfg, locations) {
+async function dashboardRows(store, cfg, locations, lang = 'uk') {
   const rows = [];
   let updatedAt = 0;
   for (const loc of locations) {
     const center = clusterCenter(loc.lat, loc.lon, cfg.forecast.clusterGrid);
     const cached = await store.getCachedForecast(cacheKeyFor(center.lat, center.lon));
-    let now = '—';
-    let risk = '—';
+    let temp = '';
+    let risk = '';
     if (cached && cached.payload) {
       if (cached.fetchedAt > updatedAt) updatedAt = cached.fetchedAt;
       const analysis = analyzeForecast(cached.payload, { cfg, nowMs: Date.now() });
       const cur = analysis.current;
       if (cur && cur.tempC !== null && cur.tempC !== undefined) {
-        now = `${iconOfKind(cur.kind)} ${Math.round(cur.tempC)}°`;
+        temp = `${iconOfKind(cur.kind)} ${Math.round(cur.tempC)}°`;
       }
       const win = analysis.windows.find((w) => w.absStart >= analysis.nowAbs);
       if (win) {
-        risk = `${SEV_ICON[win.severity] || '🟡'} ${rangeLabel(win.startHour, Math.min(win.endHour + 1, 24))}`;
+        risk = `${SEV_ICON[win.severity] || '🟡'} ${kindTitle(win.type, lang)} ${t(lang, 'dash_next')} ${rangeLabel(win.startHour, Math.min(win.endHour + 1, 24))}`;
+      } else {
+        risk = `✅ ${t(lang, 'dash_safe')}`;
       }
     }
-    rows.push([`${loc.is_default ? '⭐ ' : ''}${placeName(loc)}`, now, risk]);
+    rows.push({
+      name: placeName(loc),
+      temp,
+      risk,
+      default: Boolean(loc.is_default),
+    });
   }
   return { rows, updatedAt };
 }
@@ -84,8 +91,11 @@ async function nowcastForLocation(env, loc) {
     }
   }
   if (!payload) return null;
+  const analysis = analyzeForecast(payload, { cfg, nowMs: Date.now() });
   return {
     nowcast: buildNowcast(payload, { cfg, nowMs: Date.now() }),
+    current: analysis.current || null,
+    currentSource: 'Open-Meteo',
     updatedAt,
   };
 }
@@ -95,7 +105,7 @@ async function homeModel(env, chatId, lang) {
   const locations = await store.listLocations(chatId);
   const settings = await store.getSettings(chatId);
   const user = await store.getUser(chatId);
-  const { rows, updatedAt } = await dashboardRows(store, cfg, locations);
+  const { rows, updatedAt } = await dashboardRows(store, cfg, locations, lang);
   return buildDashboard({
     lang,
     locations,
@@ -125,6 +135,8 @@ async function answerNowcast(env, chatId, lang, loc, opts = {}) {
     lang,
     place: placeName(loc),
     nowcast: result ? result.nowcast : null,
+    current: result ? result.current : null,
+    currentSource: result ? result.currentSource : '',
     updatedAt: result ? result.updatedAt : 0,
   });
   const markup = {
@@ -147,15 +159,10 @@ async function answerNowcast(env, chatId, lang, loc, opts = {}) {
 }
 
 async function handleStart(env, chatId, lang) {
-  const { store, tg } = env;
+  const { store } = env;
   await store.ensureUser(chatId, lang);
   const user = await store.getUser(chatId);
   const userLang = user.lang || lang;
-  try {
-    await ensureTopics(tg, store, chatId, userLang);
-  } catch (err) {
-    console.warn(`[app] теми не створено: ${err.message}`);
-  }
   await sendMain(env, chatId, userLang);
 }
 
@@ -171,7 +178,8 @@ async function handleCommand(env, chatId, command, lang) {
       await handleStart(env, chatId, userLang);
       return true;
     }
-    case 'forecast': {
+    case 'forecast':
+    case 'alerts': {
       const locations = await store.listLocations(chatId);
       if (!locations.length) {
         await tg.sendMessage(chatId, t(userLang, 'location_needed'), {
@@ -179,15 +187,11 @@ async function handleCommand(env, chatId, command, lang) {
         });
         return true;
       }
+      // Одне повідомлення з оглядом небезпечних явищ (створюється або
+      // редагується на місці — чат не засмічується).
       await refreshChat(env, chatId);
-      const topics = await store.getTopics(chatId);
-      const hint = topics.forecast
-        ? t(userLang, 'forecast_updated_ok')
-        : `${t(userLang, 'forecast_updated_ok')}\n${t(userLang, 'location_needed')}`;
-      await tg.sendMessage(chatId, hint, { reply_markup: forecastMenu(userLang, locations) });
       return true;
-    }
-    case 'now': {
+    }    case 'now': {
       const locations = await store.listLocations(chatId);
       if (!locations.length) {
         await tg.sendMessage(chatId, t(userLang, 'location_needed'), {
@@ -197,14 +201,6 @@ async function handleCommand(env, chatId, command, lang) {
       }
       const loc = locations.find((l) => l.is_default) || locations[0];
       await answerNowcast(env, chatId, userLang, loc);
-      return true;
-    }
-    case 'alerts': {
-      const locations = await store.listLocations(chatId);
-      const settings = await store.getSettings(chatId);
-      await tg.sendMessage(chatId, t(userLang, 'alerts_title'), {
-        reply_markup: alertsMenu(userLang, locations, settings),
-      });
       return true;
     }
     case 'locations': {
@@ -389,7 +385,16 @@ async function handleCallback(env, callback) {
   const [action, arg, arg2] = data.split(':');
 
   if (action === 'home') {
-    if (arg === 'forecast') return editText(t(lang, 'btn_forecast'), forecastMenu(lang, locations));
+    if (arg === 'alerts') {
+      if (!locations.length) return editText(t(lang, 'location_needed'), mainMenu(lang));
+      await answer('');
+      // Огляд редагується ПРЯМО в цьому повідомленні — у чаті лишається
+      // одне повідомлення, а не потік.
+      await refreshChat(env, chatId, {
+        editMessageId: callback.message ? callback.message.message_id : null,
+      });
+      return null;
+    }
     if (arg === 'now') {
       const loc = locations.find((l) => l.is_default) || locations[0];
       if (!loc) return editText(t(lang, 'location_needed'), mainMenu(lang));
@@ -399,7 +404,15 @@ async function handleCallback(env, callback) {
       });
       return null;
     }
-    if (arg === 'alerts') return editText(t(lang, 'alerts_title'), alertsMenu(lang, locations, settings));
+    if (arg === 'notif') {
+      const model = buildSettingsScreen({
+        lang,
+        settings,
+        paused: Boolean(user && !user.enabled),
+        hasKey: Boolean(settings.owm_key),
+      });
+      return edit(model, notifMenu(lang, settings));
+    }
     if (arg === 'locations') {
       const model = buildLocationsScreen({ lang, locations });
       return edit(model, locationsMenu(lang, locations));
@@ -439,18 +452,12 @@ async function handleCallback(env, callback) {
     return null;
   }
 
-  if (action === 'fc') {
-    const loc = locations.find((l) => String(l.id) === String(arg));
-    if (!loc) return editText(t(lang, 'error_generic'), mainMenu(lang));
-    await answer(t(lang, 'forecast_updated_ok'));
-    await refreshChat(env, chatId);
-    return editText(`${t(lang, 'btn_forecast')} — ${placeName(loc)}`, forecastMenu(lang, locations));
-  }
-
   if (action === 'refresh') {
     await answer(t(lang, 'forecast_updated_ok'));
-    await refreshChat(env, chatId);
-    return;
+    await refreshChat(env, chatId, {
+      editMessageId: callback.message ? callback.message.message_id : null,
+    });
+    return null;
   }
 
   if (action === 'loc') {
@@ -604,7 +611,7 @@ async function handleCallback(env, callback) {
       await answer(t(lang, 'notify_set', { value: `${arg}: ${current ? '⛔' : '✅'}` }));
     }
     const updated = await store.getSettings(chatId);
-    return editText(t(lang, 'settings_notifications'), alertsMenu(lang, locations, updated));
+    return editText(t(lang, 'settings_notifications'), notifMenu(lang, updated));
   }
 
   await answer('');

@@ -5,7 +5,7 @@ const num = (v, d) => (v === undefined || v === '' || isNaN(Number(v)) ? d : Num
 
 export function buildConfig(env = {}) {
   return {
-    version: env.BOT_VERSION || '2.0.0',
+    version: env.BOT_VERSION || '3.0.0',
 
     telegram: {
       token: env.TELEGRAM_BOT_TOKEN || env.BOT_TOKEN || '',

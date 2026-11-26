@@ -5,10 +5,10 @@ import { analyzeForecast } from '../forecast/analyze.js';
 import { loadForecasts, clusterKey, clusterCenter } from '../forecast/openmeteo.js';
 import { loadOwmCurrent } from '../forecast/owm.js';
 import { buildNowcast } from '../forecast/nowcast.js';
-import { buildForecastCard } from './card.js';
-import { syncForecastBlock } from './block.js';
-import { processLocationAlerts } from './soon.js';
-import { cardKeyboard } from '../menu.js';
+import { buildOverviewModel, collectDangerEvents, HORIZON_HOURS } from './overview.js';
+import { syncOverviewMessage, cleanupLegacyCards } from './block.js';
+import { processLocationAlerts, windowMetric } from './soon.js';
+import { overviewMenu } from '../menu.js';
 
 async function collectLocations(store, users) {
   const chatIds = new Set(users.map((u) => u.chat_id));
@@ -41,14 +41,15 @@ export function mergeCurrent(om, owm) {
   return out;
 }
 
-// opts: { cfg, store, tg, now?, onlyChatId?, cards? }
-// cards=true  — створює/оновлює картки прогнозу (лише за запитом користувача)
+// opts: { cfg, store, tg, now?, onlyChatId?, cards?, editMessageId? }
+// cards=true  — створює/оновлює огляд небезпечних явищ (лише за запитом)
 // cards=false — ТІЛЬКИ попередження про небезпечні явища (cron-режим)
 export async function runForecasts(opts = {}) {
   const { cfg, store, tg } = opts;
   const now = opts.now || Date.now();
   const onlyChatId = opts.onlyChatId || null;
   const withCards = opts.cards !== false;
+  const editMessageId = opts.editMessageId || null;
 
   const users = (await store.listEnabledUsers()).filter((u) => (
     onlyChatId === null || u.chat_id === onlyChatId
@@ -58,17 +59,14 @@ export async function runForecasts(opts = {}) {
   const locations = await collectLocations(store, users);
   if (!locations.length) return { users: users.length, locations: 0, sent: 0, edited: 0, alerts: 0, skipped: 'no_locations' };
 
-  // Налаштування та теми для кожного чату.
+  // Налаштування для кожного чату.
   const ctxByChat = new Map();
   for (const user of users) {
     const settings = await store.getSettings(user.chat_id);
-    const topics = await store.getTopics(user.chat_id);
     ctxByChat.set(user.chat_id, {
       user,
       settings,
       lang: user.lang || 'uk',
-      forecastThreadId: topics.forecast ? topics.forecast.thread_id : null,
-      alertThreadId: topics.alerts ? topics.alerts.thread_id : null,
     });
   }
 
@@ -122,7 +120,8 @@ export async function runForecasts(opts = {}) {
     }
   }
 
-  const stats = { users: users.length, locations: locations.length, sent: 0, edited: 0, alerts: 0, errors: 0 };
+  const stats = { users: users.length, locations: locations.length, sent: 0, edited: 0, alerts: 0, removed: 0, errors: 0 };
+  const overviewByChat = new Map();
 
   for (const loc of locations) {
     const key = clusterKey(loc.lat, loc.lon, cfg.forecast.clusterGrid);
@@ -150,50 +149,30 @@ export async function runForecasts(opts = {}) {
     // Nowcast (15-хв): «чи можна виходити зараз?»
     const nowcast = buildNowcast(forecast.data, { cfg, nowMs: now });
 
-    // Картки прогнозу створюємо ТІЛЬКИ за запитом користувача (/forecast,
-    // кнопка «Оновити»). У cron-режимі бот не надсилає прогноз — лише
-    // попередження про небезпечні явища.
+    // Огляд небезпечних явищ створюємо ТІЛЬКИ за запитом користувача
+    // (/alerts, «🔄 Оновити»). У cron-режимі бот не надсилає огляд —
+    // лише попередження про небезпечні явища.
     if (withCards) {
-      const existingCards = await store.listCards(loc.chat_id, loc.id);
-      const existingDates = new Set(existingCards.map((c) => c.date_key));
-
-      const dayTexts = {};
-      for (const day of analysis.days) {
-        if (day.dateKey < todayKey) continue;
-        const hasPrecip = day.hours.some((h) => h && h.isPrecip);
-        if (!hasPrecip && !existingDates.has(day.dateKey)) continue;
-        const card = buildForecastCard({
-          dateKey: day.dateKey,
-          day,
-          locationName: loc.name || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`,
+      const events = collectDangerEvents(analysis, windowMetric, HORIZON_HOURS);
+      if (!overviewByChat.has(loc.chat_id)) {
+        overviewByChat.set(loc.chat_id, {
           lang,
-          isToday: day.dateKey === todayKey,
-          staleTs: forecast.stale ? forecast.fetchedAt : 0,
+          places: [],
+          todayKey,
           updatedAt: forecast.stale ? 0 : forecast.fetchedAt,
-          current,
-          currentSnow: Boolean(current && (current.snowNow || current.kind === 'snow')),
-          nowcast: day.dateKey === todayKey ? nowcast : null,
-          nowHour: day.dateKey === todayKey ? analysis.now.hour : null,
+          stale: Boolean(forecast.stale),
+          locationIds: [],
         });
-        dayTexts[day.dateKey] = card;
       }
-
-      const keyboard = cardKeyboard(lang, loc.id);
-      const block = await syncForecastBlock({
-        tg,
-        store,
-        cfg,
-        chatId: loc.chat_id,
-        location: loc,
-        lang,
-        dayTexts,
-        todayKey,
-        threadId: ctx.forecastThreadId,
-        keyboard,
-        now,
+      const bucket = overviewByChat.get(loc.chat_id);
+      bucket.places.push({
+        name: loc.name || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`,
+        temp: current && current.tempC !== null && current.tempC !== undefined
+          ? `${Math.round(current.tempC)}°`
+          : '',
+        events,
       });
-      stats.sent += block.sent.length;
-      stats.edited += block.edited.length;
+      bucket.locationIds.push(loc.id);
     }
 
     const alerts = await processLocationAlerts({
@@ -205,7 +184,6 @@ export async function runForecasts(opts = {}) {
         chatId: loc.chat_id,
         lang,
         settings,
-        alertThreadId: ctx.alertThreadId,
       }],
       analysis,
       now,
@@ -215,11 +193,48 @@ export async function runForecasts(opts = {}) {
     await store.markChecked(loc.chat_id, now);
   }
 
+  // Огляд небезпечних явищ — одне повідомлення на чат.
+  if (withCards) {
+    for (const [chatId, bucket] of overviewByChat.entries()) {
+      const model = buildOverviewModel({
+        lang: bucket.lang,
+        places: bucket.places,
+        todayKey: bucket.todayKey,
+        updatedAt: bucket.updatedAt,
+        stale: bucket.stale,
+      });
+      const block = await syncOverviewMessage({
+        tg,
+        store,
+        chatId,
+        model,
+        keyboard: overviewMenu(bucket.lang),
+        locationIds: bucket.locationIds,
+        editMessageId,
+        now,
+      });
+      stats.sent += block.sent;
+      stats.edited += block.edited;
+    }
+  } else {
+    // Cron-режим: огляд не надсилаємо, але прибираємо старі картки
+    // прогнозу (по одному повідомленню на день), щоб у чаті не лишилося
+    // сміття від попередньої версії бота.
+    const locationIdsByChat = new Map();
+    for (const loc of locations) {
+      if (!locationIdsByChat.has(loc.chat_id)) locationIdsByChat.set(loc.chat_id, []);
+      locationIdsByChat.get(loc.chat_id).push(loc.id);
+    }
+    for (const [chatId, ids] of locationIdsByChat.entries()) {
+      stats.removed += await cleanupLegacyCards(tg, store, chatId, ids);
+    }
+  }
+
   return stats;
 }
 
 // Ручне оновлення для конкретного чату (кнопка «Оновити» або команда).
-// Тут картки прогнозу створюються — це запит користувача.
+// Тут створюється огляд небезпечних явищ — це запит користувача.
 // env: { cfg, store, tg }
 export async function refreshChat(env, chatId, opts = {}) {
   const { cfg, store, tg } = env;
@@ -231,6 +246,7 @@ export async function refreshChat(env, chatId, opts = {}) {
     now: opts.now || Date.now(),
     onlyChatId: chatId,
     cards: true,
+    editMessageId: opts.editMessageId || null,
   });
   return { ok: true, stats };
 }

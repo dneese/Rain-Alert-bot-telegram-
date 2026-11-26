@@ -40,18 +40,9 @@ CREATE TABLE IF NOT EXISTS settings (
   updated_at   INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS topics (
-  chat_id    INTEGER NOT NULL,
-  topic_key  TEXT    NOT NULL,
-  thread_id  INTEGER NOT NULL,
-  name       TEXT,
-  icon_color INTEGER,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (chat_id, topic_key)
-);
-
--- Єдине джерело стану повідомлень: картки прогнозу (kind='forecast', marker='')
--- та попередження (kind='alert', marker='soon:<...>').
+-- Єдине джерело стану повідомлень: огляд небезпечних явищ
+-- (kind='overview', location_id=0, marker='') та попередження
+-- (kind='alert', marker='soon:<...>').
 CREATE TABLE IF NOT EXISTS messages (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   chat_id      INTEGER NOT NULL,

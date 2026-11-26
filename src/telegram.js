@@ -248,23 +248,6 @@ export class Telegram {
     return this.call('sendChatAction', { chat_id: chatId, action });
   }
 
-  createForumTopic(chatId, name, iconColor) {
-    const body = { chat_id: chatId, name: String(name).slice(0, 128) };
-    if (iconColor) body.icon_color = iconColor;
-    return this.call('createForumTopic', body);
-  }
-
-  editForumTopic(chatId, messageThreadId, name, iconColor) {
-    const body = { chat_id: chatId, message_thread_id: messageThreadId };
-    if (name) body.name = String(name).slice(0, 128);
-    if (iconColor) body.icon_color = iconColor;
-    return this.call('editForumTopic', body);
-  }
-
-  deleteForumTopic(chatId, messageThreadId) {
-    return this.call('deleteForumTopic', { chat_id: chatId, message_thread_id: messageThreadId });
-  }
-
   setMyCommands(commands, languageCode) {
     const body = { commands };
     if (languageCode) body.language_code = languageCode;

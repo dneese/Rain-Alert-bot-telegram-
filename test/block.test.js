@@ -1,267 +1,155 @@
-// Тести синхронізації блоку карток: порядок дат, 48 год, без дублів.
+// Тести синхронізації огляду небезпечних явищ: одне повідомлення на чат,
+// редагування на місці, прибирання старих карток прогнозу, без дублів.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { syncForecastBlock } from '../src/alerts/block.js';
-import { buildForecastCard, textHash } from '../src/alerts/card.js';
+import { syncOverviewMessage } from '../src/alerts/block.js';
+import { buildOverviewModel, collectDangerEvents, dayLabel } from '../src/alerts/overview.js';
+import { renderSimple } from '../src/rich.js';
 import { FakeStore, FakeTelegram, makeConfig } from './helpers.js';
 
-const HOUR = 3600000;
-
-function hour(spec) {
-  return {
-    hour: spec.hour,
-    code: spec.code === undefined ? 0 : spec.code,
-    kind: spec.kind || 'clear',
-    icon: spec.icon || '☀️',
-    descKey: spec.descKey || 'desc_clear',
-    precipMm: spec.precipMm || 0,
-    precipProb: spec.precipProb === undefined ? null : spec.precipProb,
-    tempC: spec.tempC === undefined ? 5 : spec.tempC,
-    apparentC: spec.apparentC === undefined ? 3 : spec.apparentC,
-    windKmh: spec.windKmh === undefined ? 10 : spec.windKmh,
-    gustKmh: spec.gustKmh === undefined ? 15 : spec.gustKmh,
-    visibility: spec.visibility === undefined ? 10000 : spec.visibility,
-    isPrecip: Boolean(spec.isPrecip),
-    isSnow: Boolean(spec.isSnow),
-    isThunder: Boolean(spec.isThunder),
-    severity: spec.severity || 0,
-    severityType: spec.severityType || null,
-    severityParts: spec.severityParts || [],
-  };
-}
-
-function makeDay(dateKey, specs = []) {
-  const hours = new Array(24).fill(null);
-  for (const spec of specs) hours[spec.hour] = hour(spec);
-  const maxSeverity = Math.max(0, ...specs.map((s) => s.severity || 0));
-  return { dateKey, hours, maxSeverity, precipSum: 0, maxTemp: 10, minTemp: 0 };
-}
-
-function cardTexts(days, lang = 'uk') {
-  const out = {};
-  for (const day of days) {
-    const card = buildForecastCard({
-      dateKey: day.dateKey,
-      day,
-      locationName: 'Львів',
-      lang,
-      isToday: day.dateKey === days[0].dateKey,
-      updatedAt: Date.now(),
-    });
-    out[day.dateKey] = card;
-  }
-  return out;
-}
-
-const location = { id: 1, chat_id: 100, name: 'Львів', lat: 49.84, lon: 24.01 };
 const keyboard = { inline_keyboard: [] };
 
-test('перший запуск створює картки в хронологічному порядку', async () => {
+function model(events = [], opts = {}) {
+  return buildOverviewModel({
+    lang: 'uk',
+    places: [{ name: 'Львів', events }],
+    todayKey: '2026-11-26',
+    updatedAt: Date.now(),
+    ...opts,
+  });
+}
+
+const rainEvent = {
+  dateKey: '2026-11-26',
+  startHour: 14,
+  endHour: 17,
+  severity: 1,
+  kind: 'rain',
+  type: 'rain',
+  metric: { maxPrecip: 2, maxProb: 80, maxGust: null, maxTemp: null, minTemp: null, minVisibility: null },
+};
+
+test('перший запуск створює ОДНЕ повідомлення-огляд на весь чат', async () => {
   const store = new FakeStore();
   const tg = new FakeTelegram();
-  const cfg = makeConfig();
-  const now = Date.UTC(2026, 10, 26, 10, 0, 0);
-  const days = [
-    makeDay('2026-11-26', [{ hour: 14, code: 61, kind: 'rain', isPrecip: true, precipMm: 2, severity: 1, severityType: 'rain' }]),
-    makeDay('2026-11-27', [{ hour: 9, code: 63, kind: 'rain', isPrecip: true, precipMm: 4, severity: 1, severityType: 'rain' }]),
-  ];
-
-  const res = await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(days), todayKey: '2026-11-26', threadId: null, keyboard, now,
+  const res = await syncOverviewMessage({
+    tg, store, chatId: 100, model: model([rainEvent]), keyboard, locationIds: [1],
   });
-
-  assert.equal(res.sent.length, 2);
-  assert.deepEqual(res.sent, ['2026-11-26', '2026-11-27']);
-  assert.equal(tg.sent.length, 2);
-  assert.match(tg.sent[0].text, /26\.11\.2026/);
-  assert.match(tg.sent[1].text, /27\.11\.2026/);
-  assert.equal((await store.listCards(100, 1)).length, 2);
+  assert.equal(res.sent, 1);
+  assert.equal(tg.sent.length, 1);
+  assert.match(tg.sent[0].text, /Небезпечні явища/);
+  assert.match(tg.sent[0].text, /14:00/);
+  const rows = await store.listMessages(100, 0);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, 'overview');
 });
 
-test('повторний запуск не створює дублі (редагує на місці)', async () => {
+test('повторний запуск редагує те саме повідомлення — дублів немає', async () => {
   const store = new FakeStore();
   const tg = new FakeTelegram();
-  const cfg = makeConfig();
-  const now = Date.UTC(2026, 10, 26, 10, 0, 0);
-  const days = [
-    makeDay('2026-11-26', [{ hour: 14, code: 61, kind: 'rain', isPrecip: true, precipMm: 2, severity: 1, severityType: 'rain' }]),
-  ];
-
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(days), todayKey: '2026-11-26', threadId: null, keyboard, now,
+  await syncOverviewMessage({
+    tg, store, chatId: 100, model: model([rainEvent]), keyboard, locationIds: [1],
   });
-  assert.equal(tg.sent.length, 1);
-
-  // Той самий прогноз через 2 години — нічого не надсилаємо і не редагуємо.
-  const res2 = await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(days), todayKey: '2026-11-26', threadId: null, keyboard, now: now + 2 * HOUR,
+  const res = await syncOverviewMessage({
+    tg, store, chatId: 100, model: model([rainEvent]), keyboard, locationIds: [1],
   });
-  assert.equal(tg.sent.length, 1);
-  assert.equal(tg.edited.length, 0);
-  assert.equal(res2.edited.length, 0);
-
-  // Змінився прогноз, але минуло менше 6 год — не чіпаємо чат.
-  const changed = [
-    makeDay('2026-11-26', [{ hour: 14, code: 65, kind: 'heavy_rain', isPrecip: true, precipMm: 12, severity: 2, severityType: 'rain' }]),
-  ];
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(changed), todayKey: '2026-11-26', threadId: null, keyboard, now: now + 3 * HOUR,
-  });
-  assert.equal(tg.sent.length, 1);
-  assert.equal(tg.edited.length, 0);
-
-  // Минуло 7 годин — редагуємо ту саму картку (без нового повідомлення).
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(changed), todayKey: '2026-11-26', threadId: null, keyboard, now: now + 7 * HOUR,
-  });
-  assert.equal(tg.sent.length, 1);
+  assert.equal(tg.sent.length, 1, 'нового повідомлення не створюємо');
+  assert.equal(res.edited, 1);
   assert.equal(tg.edited.length, 1);
-  assert.equal((await store.listCards(100, 1)).length, 1);
+  assert.equal((await store.listMessages(100, 0)).length, 1);
 });
 
-test('нова раніша дата — блок переставляється (нових дублів немає)', async () => {
+test('кнопка на поточному повідомленні переносить огляд у нього, старе видаляється', async () => {
   const store = new FakeStore();
   const tg = new FakeTelegram();
-  const cfg = makeConfig();
-  const now = Date.UTC(2026, 10, 26, 10, 0, 0);
-
-  // Спершу є лише завтра.
-  const onlyTomorrow = [makeDay('2026-11-27', [{ hour: 9, code: 61, kind: 'rain', isPrecip: true, precipMm: 1, severity: 1, severityType: 'rain' }])];
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(onlyTomorrow), todayKey: '2026-11-27', threadId: null, keyboard, now,
+  await syncOverviewMessage({
+    tg, store, chatId: 100, model: model([rainEvent]), keyboard, locationIds: [1],
   });
-  assert.equal(tg.sent.length, 1);
-
-  // Тепер з'явилася сьогоднішня дата — її треба поставити ПЕРЕД.
-  const both = [
-    makeDay('2026-11-26', [{ hour: 14, code: 61, kind: 'rain', isPrecip: true, precipMm: 1, severity: 1, severityType: 'rain' }]),
-    makeDay('2026-11-27', [{ hour: 9, code: 61, kind: 'rain', isPrecip: true, precipMm: 1, severity: 1, severityType: 'rain' }]),
-  ];
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(both), todayKey: '2026-11-26', threadId: null, keyboard, now: now + HOUR,
-  });
-
-  assert.equal(tg.deleted.length, 1);
-  assert.equal(tg.sent.length, 3);
-  // останні два надсилання — сьогодні, потім завтра
-  assert.match(tg.sent[1].text, /26\.11\.2026/);
-  assert.match(tg.sent[2].text, /27\.11\.2026/);
-  assert.equal((await store.listCards(100, 1)).length, 2);
-});
-
-test('блок старший за 36 годин пересилається (48-годинне правило Telegram)', async () => {
-  const store = new FakeStore();
-  const tg = new FakeTelegram();
-  const cfg = makeConfig();
-  const now = Date.UTC(2026, 10, 26, 10, 0, 0);
-  const days = [makeDay('2026-11-26', [{ hour: 14, code: 61, kind: 'rain', isPrecip: true, precipMm: 1, severity: 1, severityType: 'rain' }])];
-
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(days), todayKey: '2026-11-26', threadId: null, keyboard, now,
-  });
-
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(days), todayKey: '2026-11-26', threadId: null, keyboard, now: now + 37 * HOUR,
-  });
-
-  assert.equal(tg.deleted.length, 1);
-  assert.equal(tg.sent.length, 2);
-});
-
-test('невидатна картка (старша за 48 год) — редагуємо на місці, дубля не створюємо', async () => {
-  const store = new FakeStore();
-  const tg = new FakeTelegram();
-  const cfg = makeConfig();
-  const now = Date.UTC(2026, 10, 26, 10, 0, 0);
-  const days = [makeDay('2026-11-26', [{ hour: 14, code: 61, kind: 'rain', isPrecip: true, precipMm: 1, severity: 1, severityType: 'rain' }])];
-
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(days), todayKey: '2026-11-26', threadId: null, keyboard, now,
-  });
-
   const firstId = tg.sent[0].message_id;
-  const deadTg = new FakeTelegram({ undeletable: [firstId] });
 
-  await syncForecastBlock({
-    tg: deadTg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(days), todayKey: '2026-11-26', threadId: null, keyboard, now: now + 48 * HOUR,
+  const res = await syncOverviewMessage({
+    tg, store, chatId: 100, model: model([rainEvent]), keyboard, locationIds: [1],
+    editMessageId: 777,
   });
-
-  assert.equal(deadTg.sent.length, 0, 'не створюємо нову картку, бо стару не можна видалити');
-  assert.equal(deadTg.deleted.length, 0);
-  assert.equal(deadTg.edited.length, 1, 'редагуємо на місці');
-  assert.equal((await store.listCards(100, 1)).length, 1);
+  assert.equal(res.edited, 1);
+  assert.equal(tg.sent.length, 1, 'нового повідомлення не створюємо');
+  assert.equal(tg.deleted.length, 1, 'старе повідомлення-огляд видалено');
+  assert.equal(tg.deleted[0].messageId, firstId);
+  assert.equal(tg.edited[0].messageId, 777);
+  const rows = await store.listMessages(100, 0);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].message_id, 777);
 });
 
-test('видалена користувачем картка відновлюється без дублів', async () => {
+test('старі картки прогнозу (по одній на день) видаляються', async () => {
   const store = new FakeStore();
   const tg = new FakeTelegram();
-  const cfg = makeConfig();
-  const now = Date.UTC(2026, 10, 26, 10, 0, 0);
-  const days = [makeDay('2026-11-26', [{ hour: 14, code: 61, kind: 'rain', isPrecip: true, precipMm: 1, severity: 1, severityType: 'rain' }])];
-
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(days), todayKey: '2026-11-26', threadId: null, keyboard, now,
+  store.messages.push(
+    { id: 1, chat_id: 100, location_id: 1, date_key: '2026-11-26', kind: 'forecast', marker: '', message_id: 501 },
+    { id: 2, chat_id: 100, location_id: 1, date_key: '2026-11-27', kind: 'forecast', marker: '', message_id: 502 },
+  );
+  const res = await syncOverviewMessage({
+    tg, store, chatId: 100, model: model([rainEvent]), keyboard, locationIds: [1],
   });
+  assert.equal(res.removed, 2);
+  assert.equal(tg.deleted.length, 2);
+  assert.equal((await store.listCards(100, 1)).length, 0);
+});
 
+test('повідомлення, видалене користувачем, відновлюється без дублів', async () => {
+  const store = new FakeStore();
+  const tg = new FakeTelegram();
+  await syncOverviewMessage({
+    tg, store, chatId: 100, model: model([rainEvent]), keyboard, locationIds: [1],
+  });
   const firstId = tg.sent[0].message_id;
   const missingTg = new FakeTelegram({ missingMessages: [firstId] });
 
-  await syncForecastBlock({
-    tg: missingTg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(days), todayKey: '2026-11-26', threadId: null, keyboard, now: now + 8 * HOUR,
+  const res = await syncOverviewMessage({
+    tg: missingTg, store, chatId: 100, model: model([rainEvent]), keyboard, locationIds: [1],
   });
-
-  // Повідомлення зникло — рядок звільняється, наступного разу картка повернеться.
-  assert.equal((await store.listCards(100, 1)).length, 0);
-  assert.ok(await store.getReorderMark(100, 1), 'ставить прапор на перестановку');
-
-  await syncForecastBlock({
-    tg: missingTg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(days), todayKey: '2026-11-26', threadId: null, keyboard, now: now + 9 * HOUR,
-  });
-  assert.equal(missingTg.sent.length, 1);
-  assert.equal((await store.listCards(100, 1)).length, 1);
+  assert.equal(res.sent, 1, 'створюємо нове повідомлення');
+  assert.equal((await store.listMessages(100, 0)).length, 1);
 });
 
-test('дата, що зникла з прогнозу, видаляється', async () => {
+test('коли небезпечних явищ немає — одне повідомлення з поясненням', async () => {
   const store = new FakeStore();
   const tg = new FakeTelegram();
-  const cfg = makeConfig();
-  const now = Date.UTC(2026, 10, 26, 10, 0, 0);
-  const twoDays = [
-    makeDay('2026-11-26', [{ hour: 14, code: 61, kind: 'rain', isPrecip: true, precipMm: 1, severity: 1, severityType: 'rain' }]),
-    makeDay('2026-11-27', [{ hour: 9, code: 61, kind: 'rain', isPrecip: true, precipMm: 1, severity: 1, severityType: 'rain' }]),
-  ];
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(twoDays), todayKey: '2026-11-26', threadId: null, keyboard, now,
+  await syncOverviewMessage({
+    tg, store, chatId: 100, model: model([]), keyboard, locationIds: [1],
   });
-
-  const onlyToday = [twoDays[0]];
-  await syncForecastBlock({
-    tg, store, cfg, chatId: 100, location, lang: 'uk',
-    dayTexts: cardTexts(onlyToday), todayKey: '2026-11-26', threadId: null, keyboard, now: now + HOUR,
-  });
-
-  assert.equal(tg.deleted.length, 1);
-  assert.equal((await store.listCards(100, 1)).length, 1);
-  assert.equal((await store.listCards(100, 1))[0].date_key, '2026-11-26');
+  assert.equal(tg.sent.length, 1);
+  assert.match(tg.sent[0].text, /Небезпечних явищ не прогнозується/);
 });
 
-test('хеш тексту стабільний і змінюється разом із вмістом', () => {
-  assert.equal(textHash('abc'), textHash('abc'));
-  assert.notEqual(textHash('abc'), textHash('abd'));
+test('назви днів: сьогодні → завтра → далі', () => {
+  assert.equal(dayLabel('2026-11-26', '2026-11-26', 'uk'), 'Сьогодні');
+  assert.equal(dayLabel('2026-11-27', '2026-11-26', 'uk'), 'Завтра');
+  assert.equal(dayLabel('2026-11-28', '2026-11-26', 'uk'), 'Післязавтра');
+});
+
+test('подібні вікна одного типу не дублюються', () => {
+  const analysis = {
+    nowAbs: 10,
+    days: [{ dateKey: '2026-11-26', hours: [] }],
+    windows: [
+      { type: 'rain', severity: 1, dateKey: '2026-11-26', startHour: 14, endHour: 16, absStart: 14 },
+      { type: 'rain', severity: 2, dateKey: '2026-11-26', startHour: 17, endHour: 18, absStart: 17 },
+      { type: 'wind', severity: 2, dateKey: '2026-11-26', startHour: 20, endHour: 21, absStart: 20 },
+    ],
+  };
+  const events = collectDangerEvents(analysis, null, 48);
+  assert.equal(events.length, 2, 'два вікна дощу зливаються в одне');
+  assert.equal(events[0].kind, 'rain');
+  assert.equal(events[0].endHour, 18);
+  assert.equal(events[0].severity, 2);
+  assert.equal(events[1].kind, 'wind');
+});
+
+test('простий рендер огляду не містить таблиць', () => {
+  const text = renderSimple(model([rainEvent]));
+  assert.ok(!text.includes('<table'));
+  assert.ok(!text.includes('<details'));
+  assert.match(text, /дощ/);
 });

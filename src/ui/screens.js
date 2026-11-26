@@ -1,56 +1,22 @@
-// Екрани бота (Bot API 10.5 / Rich Messages).
+// Екрани бота — простий і зрозумілий інтерфейс.
 //
-// Дизайн-принципи (за мотивами сучасних погодних застосунків):
-//  1. Відповідати на конкретне запитання: «чи можна виходити?», «коли дощ?»;
-//  2. Спершу — головне (зараз / найближчий ризик), далі — деталі;
-//  3. Деталі — у розкриваних блоках, щоб повідомлення лишалося легким;
-//  4. Таблиці замість довгих списків — погляд за секунду;
-//  5. Колір і емодзі кодують небезпеку (🟡 🟠 🔴), а не слова.
+// Правила дизайну:
+//  1. Одне повідомлення = одна думка. Без таблиць «на око», без шуму.
+//  2. Спершу — відповідь (можна виходити? / що небезпечне?), далі — деталі.
+//  3. Деталі — тільки якщо вони потрібні для рішення.
+//  4. Емодзі кодують небезпеку (🟡 🟠 🔴), а не прикрашають текст.
 
 import { t } from '../i18n/index.js';
-import { esc, bold, italic } from '../util/html.js';
-import {
-  h, p, ul, table, details, aside, footer, buttons, hr, quote, pre,
-} from '../rich.js';
-import { formatDate, formatStamp, rangeLabel, pad2, localParts } from '../util/time.js';
-import { iconOfKind } from '../forecast/analyze.js';
+import { esc } from '../util/html.js';
+import { h, p, ul, details, footer } from '../rich.js';
+import { formatStamp, pad2 } from '../util/time.js';
 import { LANG_NAMES } from '../menu.js';
 
 export const SEV_ICON = ['', '🟡', '🟠', '🔴'];
 
-// Шапка «коротко про стан».
-export function nowcastHeadline(nowcast, lang) {
-  if (!nowcast || !nowcast.available) return '';
-  switch (nowcast.advice) {
-    case 'storm':
-      return t(lang, 'now_storm');
-    case 'raining':
-      return t(lang, 'now_raining');
-    case 'leave_now':
-      return t(lang, 'now_go_now', { min: nowcast.startsInMin });
-    case 'soon':
-      return t(lang, 'now_wait', { min: nowcast.startsInMin });
-    default:
-      return t(lang, 'now_dry');
-  }
-}
-
-// Міні-графік опадів на 2 години (8 × 15 хв).
-export function nowcastChart(nowcast) {
-  if (!nowcast || !nowcast.bars || !nowcast.bars.length) return '';
-  const chars = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-  const max = Math.max(...nowcast.bars.map((b) => b.mm), 0.01);
-  const line = nowcast.bars
-    .map((b) => chars[Math.min(chars.length - 1, Math.floor((b.mm / max) * (chars.length - 0.01)))])
-    .join('');
-  const scale = nowcast.bars
-    .map((b, i) => (i % 2 === 0 ? `+${b.inMin}` : ' '.repeat(String(b.inMin).length)))
-    .join(' ');
-  return `${line}\n${scale}`;
-}
-
 // ---------- Дашборд ----------
 
+// rows: [{ name, temp, risk, default }]
 export function buildDashboard(opts) {
   const {
     lang, locations = [], rows = [], settings = {}, paused = false,
@@ -63,35 +29,30 @@ export function buildDashboard(opts) {
 
   if (!locations.length) {
     blocks.push(p(`<b>${esc(t(lang, 'location_needed'))}</b>`));
-  } else {
-    blocks.push(h(3, t(lang, 'dash_locations')));
-    const body = rows.length ? rows : locations.map((loc) => [
-      `${loc.is_default ? '⭐ ' : ''}${esc(loc.name || '')}`, '—', '—',
-    ]);
-    blocks.push(table(['📍', '🌡', '⚠️'], body, { align: ['left', 'center', 'left'] }));
+    return blocks;
   }
 
-  const notif = [
-    ['🌧', settings.notify_rain], ['❄️', settings.notify_snow], ['⛈', settings.notify_storm],
-    ['💨', settings.notify_wind], ['🥵', settings.notify_heat], ['🥶', settings.notify_cold],
-  ].map(([icon, on]) => `${icon} ${on ? '✅' : '⛔'}`).join(' · ');
+  const lines = rows.length ? rows : locations.map((loc) => ({ name: loc.name, temp: '' }));
+  for (const row of lines) {
+    const name = row.default ? `⭐ ${row.name}` : row.name;
+    const temp = row.temp ? ` · ${row.temp}` : '';
+    const risk = row.risk ? ` · ${row.risk}` : '';
+    blocks.push(p(`📍 <b>${esc(name)}</b>${esc(temp)}${esc(risk)}`));
+  }
 
-  const summary = [
-    `${t(lang, 'btn_language')}: <b>${esc(LANG_NAMES[lang] || lang)}</b>`,
+  if (paused) {
+    blocks.push(p(`<b>${esc(t(lang, 'paused_on'))}</b>`));
+  }
+
+  const facts = [
     `${t(lang, 'btn_interval')}: <b>${settings.interval_min || 15} хв</b>`,
     `${t(lang, 'btn_lead')}: <b>${settings.lead_hours || 3} год</b>`,
-    `${t(lang, 'btn_silence')}: <b>${settings.quiet_start === null || settings.quiet_start === undefined
-      ? '—' : `${pad2(settings.quiet_start)}:00–${pad2(settings.quiet_end)}:00`}</b>`,
+    `${t(lang, 'btn_language')}: <b>${esc(LANG_NAMES[lang] || lang)}</b>`,
+    `${t(lang, 'btn_owm')}: <b>${hasKey ? esc(t(lang, 'owm_active')) : esc(t(lang, 'owm_none'))}</b>`,
   ].join(' · ');
 
-  blocks.push(details(t(lang, 'dash_settings_sum'), [
-    p(summary),
-    p(notif),
-    p(`${t(lang, 'btn_owm')}: <b>${hasKey ? esc(t(lang, 'owm_active')) : esc(t(lang, 'owm_none'))}</b>`),
-    p(paused ? `<b>${esc(t(lang, 'paused_on'))}</b>` : ''),
-  ]));
-
-  blocks.push(footer(`📡 Open-Meteo${hasKey ? ' · OpenWeatherMap' : ''} · 🕒 ${esc(formatStamp(updatedAt, lang))} · v${esc(version)}`));
+  blocks.push(details(t(lang, 'dash_settings_sum'), [p(facts)]));
+  blocks.push(footer(`📡 ${esc(t(lang, 'sources_line'))} · 🕒 ${esc(formatStamp(updatedAt, lang))} · v${esc(version)}`));
 
   return blocks;
 }
@@ -106,15 +67,12 @@ export function buildSettingsScreen(opts) {
 
   return [
     h(2, t(lang, 'settings_title')),
-    table(['⚙️', '📄'], [
-      [`🌐 ${esc(t(lang, 'btn_language'))}`, `<b>${esc(LANG_NAMES[lang] || lang)}</b>`],
-      [`⏱ ${esc(t(lang, 'btn_interval'))}`, `<b>${settings.interval_min || 15} хв</b>`],
-      [`⏳ ${esc(t(lang, 'btn_lead'))}`, `<b>${settings.lead_hours || 3} год</b>`],
-      [`🔕 ${esc(t(lang, 'btn_silence'))}`, `<b>${esc(quiet)}</b>`],
-      [`🔑 ${esc(t(lang, 'btn_owm'))}`, `<b>${hasKey ? esc(t(lang, 'owm_active')) : esc(t(lang, 'owm_none'))}</b>`],
-      [`⏸ ${esc(paused ? t(lang, 'btn_resume') : t(lang, 'btn_pause'))}`,
-        `<b>${paused ? '⛔' : '✅'}</b>`],
-    ], { align: ['left', 'right'] }),
+    p(`🌐 <b>${esc(t(lang, 'btn_language'))}</b> — ${esc(LANG_NAMES[lang] || lang)}`),
+    p(`⏱ <b>${esc(t(lang, 'btn_interval'))}</b> — ${settings.interval_min || 15} хв`),
+    p(`⏳ <b>${esc(t(lang, 'btn_lead'))}</b> — ${settings.lead_hours || 3} год`),
+    p(`🔕 <b>${esc(t(lang, 'btn_silence'))}</b> — ${esc(quiet)}`),
+    p(`🔑 <b>${esc(t(lang, 'btn_owm'))}</b> — ${hasKey ? esc(t(lang, 'owm_active')) : esc(t(lang, 'owm_none'))}`),
+    p(`⏸ <b>${esc(paused ? t(lang, 'btn_resume') : t(lang, 'btn_pause'))}</b>`),
     p(`<i>${esc(t(lang, 'settings_notifications'))}</i>`),
   ];
 }
@@ -124,13 +82,13 @@ export function buildSettingsScreen(opts) {
 export function buildLocationsScreen(opts) {
   const { lang, locations = [] } = opts;
   if (!locations.length) return [h(2, t(lang, 'btn_locations')), p(t(lang, 'location_list_empty'))];
-  return [
-    h(2, t(lang, 'btn_locations')),
-    table(['📍', '⭐'], locations.map((loc) => [
-      `<b>${esc(loc.name || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`)}</b>`,
-      loc.is_default ? '⭐' : '',
-    ]), { align: ['left', 'center'] }),
-  ];
+  const blocks = [h(2, t(lang, 'btn_locations'))];
+  for (const loc of locations) {
+    const star = loc.is_default ? '⭐ ' : '';
+    const name = loc.name || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`;
+    blocks.push(p(`${star}<b>${esc(name)}</b>`));
+  }
+  return blocks;
 }
 
 // ---------- Ключ OpenWeatherMap ----------
@@ -142,9 +100,9 @@ export function buildOwmScreen(opts) {
     p(t(lang, 'owm_intro')),
   ];
   if (hasKey) {
-    blocks.push(table(['🔑', '📄'], [[`${esc(t(lang, 'btn_owm'))}`, `<b>${esc(keyMasked)}</b>`]]));
+    blocks.push(p(`🔑 <b>${esc(keyMasked)}</b> — ${esc(t(lang, 'owm_active'))}`));
   } else {
-    blocks.push(p(`<b>${esc(t(lang, 'owm_none'))}</b>`));
+    blocks.push(p(`🔒 ${esc(t(lang, 'owm_none'))}`));
   }
   blocks.push(p(`<i>https://openweathermap.org/api</i>`));
   return blocks;
@@ -153,35 +111,94 @@ export function buildOwmScreen(opts) {
 // ---------- Nowcast «Виходити зараз?» ----------
 
 export function buildNowcastScreen(opts) {
-  const { lang, place, nowcast, updatedAt = 0 } = opts;
-  const blocks = [h(2, `⏱ ${t(lang, 'now_title')}`)];
+  const {
+    lang, place, nowcast, updatedAt = 0, current = null, currentSource = '',
+  } = opts;
+  const blocks = [h(2, t(lang, 'now_title'))];
   if (place) blocks.push(p(`📍 <b>${esc(place)}</b>`));
 
   if (!nowcast || !nowcast.available) {
-    blocks.push(p(`<i>${esc(t(lang, 'now_dry'))}</i>`));
+    blocks.push(p(`<b>${esc(t(lang, 'now_unknown'))}</b>`));
+    blocks.push(footer(`📡 ${esc(t(lang, 'sources_line'))} · 🕒 ${esc(formatStamp(updatedAt, lang))}`));
     return blocks;
   }
 
-  const headline = nowcastHeadline(nowcast, lang);
-  const tone = nowcast.advice === 'storm' || nowcast.advice === 'raining' ? '🔴' : '🟢';
-  blocks.push(aside(`<b>${tone} ${esc(headline)}</b>`));
+  // 1) Одна чітка відповідь на запитання.
+  blocks.push(p(`<b>${esc(nowcastVerdict(nowcast, lang).text)}</b>`));
 
-  if (nowcast.startsInMin !== null && !nowcast.rainingNow) {
-    blocks.push(p(`☔ ${esc(t(lang, 'now_rain_in', { min: nowcast.startsInMin }))}`));
-  }
-  if (nowcast.rainingNow) {
-    blocks.push(p(nowcast.endsInMin !== null
-      ? `🕒 ${esc(t(lang, 'now_ends', { min: nowcast.endsInMin }))}`
-      : `🕒 ${esc(t(lang, 'now_ends_unknown'))}`));
-  }
-  if (nowcast.totalMm > 0) {
-    blocks.push(p(`💧 ${esc(t(lang, 'now_total', { value: nowcast.totalMm.toFixed(1) }))}`));
+  // 2) Поточний стан — тільки якщо є що сказати.
+  if (current) {
+    const bits = [];
+    const c = t(lang, 'unit_c');
+    if (current.tempC !== null && current.tempC !== undefined) bits.push(`${Math.round(current.tempC)}${c}`);
+    if (current.apparentC !== null && current.apparentC !== undefined) {
+      bits.push(`${t(lang, 'card_now_feels')} ${Math.round(current.apparentC)}${c}`);
+    }
+    if (current.gustKmh !== null && current.gustKmh !== undefined) {
+      bits.push(`${t(lang, 'card_now_gust')} ${Math.round(current.gustKmh)} ${t(lang, 'unit_kmh')}`);
+    }
+    if (bits.length) {
+      const src = currentSource ? ` <i>(${esc(currentSource)})</i>` : '';
+      blocks.push(p(`🌡 ${esc(bits.join(' · '))}${src}`));
+    }
   }
 
-  blocks.push(h(3, t(lang, 'now_chart')));
-  blocks.push(pre(nowcastChart(nowcast)));
-  blocks.push(footer(`📡 Open-Meteo · 🕒 ${esc(formatStamp(updatedAt, lang))}`));
+  // 3) Опади найближчими 2 годинами — людською мовою, без графіка.
+  const rain = precipLine(nowcast, lang);
+  if (rain) blocks.push(p(rain));
+
+  blocks.push(footer(`📡 ${esc(t(lang, 'sources_line'))} · 🕒 ${esc(formatStamp(updatedAt, lang))}`));
   return blocks;
+}
+
+// Рядок про опади: «Опади 14:00–16:00 · до 0.8 мм».
+export function precipLine(nowcast, lang) {
+  if (!nowcast) return '';
+  const windows = nowcast.timeline || [];
+  if (windows.length) {
+    const parts = windows.slice(0, 3).map((w) => (
+      `${w.from}–${w.to} · ${t(lang, 'now_precip_to')} ${w.mm.toFixed(1)} ${t(lang, 'unit_mm')}`
+    ));
+    return `💧 ${esc(t(lang, 'now_precip'))} ${parts.join(' · ')}`;
+  }
+  if (nowcast.totalMm >= 0.2) {
+    return `💧 ${esc(t(lang, 'now_total', { value: nowcast.totalMm.toFixed(1) }))}`;
+  }
+  return '';
+}
+
+// Відповідь на «чи можна виходити?» — одне речення, без дублювання.
+
+// Перша літера з великої — щоб речення після крапки виглядало як речення.
+function cap(s) {
+  const str = String(s || '');
+  return str ? str.charAt(0).toLocaleUpperCase() + str.slice(1) : str;
+}
+
+export function nowcastVerdict(nowcast, lang) {
+  if (!nowcast || !nowcast.available) return { text: t(lang, 'now_unknown'), tone: 'ok' };
+  if (nowcast.advice === 'storm') return { text: t(lang, 'now_storm'), tone: 'bad' };
+
+  if (nowcast.advice === 'raining') {
+    if (nowcast.endsInMin !== null && nowcast.endsInMin !== undefined) {
+      const at = nowcast.endsAtLabel ? ` ${t(lang, 'now_at', { time: nowcast.endsAtLabel })}` : '';
+      return { text: `${t(lang, 'now_raining')}${at}`, tone: 'bad' };
+    }
+    return {
+      text: `${t(lang, 'now_raining')}. ${cap(t(lang, 'now_ends_unknown'))}`,
+      tone: 'bad',
+    };
+  }
+
+  if (nowcast.startsInMin !== null && nowcast.startsInMin !== undefined) {
+    const at = nowcast.startsAtLabel ? ` ${t(lang, 'now_at', { time: nowcast.startsAtLabel })}` : '';
+    if (nowcast.advice === 'leave_now') {
+      return { text: `${t(lang, 'now_go_now', { min: nowcast.startsInMin })}${at}`, tone: 'ok' };
+    }
+    return { text: `${t(lang, 'now_wait', { min: nowcast.startsInMin })}${at}`, tone: 'warn' };
+  }
+
+  return { text: t(lang, 'now_dry'), tone: 'ok' };
 }
 
 // ---------- Про бот ----------
@@ -192,10 +209,7 @@ export function buildAboutScreen(opts) {
   return [
     h(2, `🌦 ${t(lang, 'dash_title')}`),
     p(t(lang, 'about_text', { version, interval, value: interval })),
-    table(['📡', '📄'], [
-      ['Open-Meteo', '<b>✅</b>'],
-      ['OpenWeatherMap', `<b>${hasKey ? '✅' : '—'}</b>`],
-    ], { align: ['left', 'center'] }),
+    p(`📡 ${esc(t(lang, 'sources_line'))}`),
   ];
 }
 
@@ -212,5 +226,5 @@ export function buildHelpScreen(opts) {
 
 export default {
   buildDashboard, buildSettingsScreen, buildLocationsScreen, buildOwmScreen,
-  buildNowcastScreen, buildAboutScreen, buildHelpScreen,
+  buildNowcastScreen, buildAboutScreen, buildHelpScreen, nowcastVerdict, precipLine,
 };

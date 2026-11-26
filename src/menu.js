@@ -1,4 +1,5 @@
-// Інлайн-клавіатури нового меню.
+// Інлайн-клавіатури меню.
+//
 // Bot API 9.4+: InlineKeyboardButton.style — «primary» (синя),
 // «success» (зелена), «danger» (червона). Використовуємо їх, щоб
 // головні дії читались одразу, без легенди.
@@ -34,52 +35,53 @@ const grid = (items, perRow) => {
   return rows;
 };
 
+// ---------- Головне меню ----------
+
 export function mainMenu(lang) {
   return {
     inline_keyboard: [
-      [btn(t(lang, 'btn_forecast'), 'home:forecast', 'primary'),
-        btn(t(lang, 'btn_now'), 'home:now', 'success')],
       [btn(t(lang, 'btn_alerts'), 'home:alerts', 'danger'),
-        btn(t(lang, 'btn_locations'), 'home:locations', 'success')],
-      [btn(t(lang, 'btn_settings'), 'home:settings', 'primary'),
-        btn(t(lang, 'btn_about'), 'home:about', 'primary')],
+        btn(t(lang, 'btn_now'), 'home:now', 'success')],
+      [btn(t(lang, 'btn_locations'), 'home:locations', 'primary'),
+        btn(t(lang, 'btn_settings'), 'home:settings', 'primary')],
+      [btn(t(lang, 'btn_about'), 'home:about', 'link')],
     ],
   };
 }
 
-export function locationButtons(locations, prefix = 'fc') {
-  if (!locations.length) return [];
-  return locations.map((loc) => {
-    const star = loc.is_default ? '⭐ ' : '';
-    const name = loc.name || `${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)}`;
-    return btn(`${star}${name}`, `${prefix}:${loc.id}`);
-  });
+// Меню під оглядом небезпечних явищ.
+export function overviewMenu(lang) {
+  return {
+    inline_keyboard: [
+      [btn(t(lang, 'btn_refresh'), 'refresh:all', 'primary'),
+        btn(t(lang, 'btn_now'), 'home:now', 'success')],
+      [btn(t(lang, 'btn_locations'), 'home:locations', 'primary'),
+        btn(t(lang, 'btn_back'), 'home:main')],
+    ],
+  };
 }
 
-export function forecastMenu(lang, locations) {
-  const kb = grid(locationButtons(locations), 2);
-  kb.push([btn(t(lang, 'btn_refresh'), 'refresh:all', 'primary'),
-    btn(t(lang, 'btn_locations'), 'home:locations', 'success')]);
-  kb.push([btn(t(lang, 'btn_back'), 'home:main')]);
-  return { inline_keyboard: kb };
-}
-
-export function alertsMenu(lang, locations, settings) {
-  const kb = grid(locationButtons(locations), 2);
+// Меню «які явища сповіщати».
+export function notifMenu(lang, settings) {
   const mark = (on) => (on ? '✅' : '⛔');
-  kb.push([
-    btn(`${mark(settings.notify_rain)} 🌧`, 'notif:rain'),
-    btn(`${mark(settings.notify_snow)} ❄️`, 'notif:snow'),
-    btn(`${mark(settings.notify_storm)} ⛈`, 'notif:storm'),
-  ]);
-  kb.push([
-    btn(`${mark(settings.notify_wind)} 💨`, 'notif:wind'),
-    btn(`${mark(settings.notify_heat)} 🥵`, 'notif:heat'),
-    btn(`${mark(settings.notify_cold)} 🥶`, 'notif:cold'),
-  ]);
-  kb.push([btn(t(lang, 'btn_back'), 'home:main')]);
-  return { inline_keyboard: kb };
+  return {
+    inline_keyboard: [
+      [
+        btn(`${mark(settings.notify_rain)} 🌧`, 'notif:rain'),
+        btn(`${mark(settings.notify_snow)} ❄️`, 'notif:snow'),
+        btn(`${mark(settings.notify_storm)} ⛈`, 'notif:storm'),
+      ],
+      [
+        btn(`${mark(settings.notify_wind)} 💨`, 'notif:wind'),
+        btn(`${mark(settings.notify_heat)} 🥵`, 'notif:heat'),
+        btn(`${mark(settings.notify_cold)} 🥶`, 'notif:cold'),
+      ],
+      [btn(t(lang, 'btn_back'), 'home:settings')],
+    ],
+  };
 }
+
+// ---------- Локації ----------
 
 export function locationsMenu(lang, locations) {
   const kb = [];
@@ -103,6 +105,8 @@ export function locationInfoMenu(lang, loc) {
   };
 }
 
+// ---------- Налаштування ----------
+
 export function settingsMenu(lang, settings) {
   const paused = settings.paused;
   const hasKey = Boolean(settings.owm_key);
@@ -110,7 +114,7 @@ export function settingsMenu(lang, settings) {
     inline_keyboard: [
       [btn(t(lang, 'btn_language'), 'set:lang'), btn(t(lang, 'btn_interval'), 'set:int')],
       [btn(t(lang, 'btn_lead'), 'set:lead'), btn(t(lang, 'btn_silence'), 'set:sil')],
-      [btn(t(lang, 'btn_notifications'), 'home:alerts', 'danger'),
+      [btn(t(lang, 'btn_notifications'), 'home:notif', 'danger'),
         btn(`${hasKey ? '🔑' : '🔒'} ${t(lang, 'btn_owm')}`, 'set:owm', 'primary')],
       [btn(paused ? t(lang, 'btn_resume') : t(lang, 'btn_pause'), 'set:pause',
         paused ? 'success' : 'danger')],
@@ -164,17 +168,6 @@ export function silenceMenu(lang, current) {
   }
   kb.push([btn(t(lang, 'btn_back'), 'home:settings')]);
   return { inline_keyboard: kb };
-}
-
-export function cardKeyboard(lang, locationId) {
-  return {
-    inline_keyboard: [
-      [btn(t(lang, 'btn_refresh'), `refresh:${locationId}`, 'primary'),
-        btn(t(lang, 'btn_now'), `now:${locationId}`, 'success')],
-      [btn(t(lang, 'btn_locations'), 'home:locations', 'success')],
-      [btn(t(lang, 'btn_back'), 'home:main')],
-    ],
-  };
 }
 
 export function backMenu(lang, target = 'home:main') {

@@ -5,7 +5,6 @@ import { t, LANGS } from './i18n/index.js';
 export function commandList(lang) {
   return [
     { command: 'start', description: t(lang, 'cmd_start') },
-    { command: 'forecast', description: t(lang, 'cmd_forecast') },
     { command: 'now', description: t(lang, 'cmd_now') },
     { command: 'alerts', description: t(lang, 'cmd_alerts') },
     { command: 'key', description: t(lang, 'cmd_key') },
@@ -16,11 +15,14 @@ export function commandList(lang) {
   ];
 }
 
-// Увімкнення тем у приватному чаті + бічна панель + «auto» для callback'ів.
+// Налаштування бота в Telegram: команди, меню, опис.
+//
+// Гілки (topics) НЕ використовуються: приватний чат із ботом — це один
+// звичайний потік, без розгалужень.
 export const BOT_SETTINGS = {
-  has_topics_enabled: true,
+  has_topics_enabled: false,
   allows_users_to_create_topics: false,
-  has_topic_sidebar: true,
+  has_topic_sidebar: false,
   callback_query_mode: 'auto',
   can_join_groups: true,
   can_read_all_group_messages: false,
@@ -55,10 +57,10 @@ export async function configureBot(tg, cfg) {
   }
 
   try {
-    await tg.setMyName('🌦 Дощовик ⛈');
+    await tg.setMyName('🌦 PogodaAlert');
     await tg.setMyDescription(
-      'Попередження про погоду заздалегідь: дощ, сніг, грози, вітер, жара, холод.\n'
-      + 'Пишіть лише тоді, коли є небезпечне явище. /now — чи можна виходити зараз?',
+      'Попередження про небезпечну погоду: дощ, сніг, грози, вітер, жара, холод.\n'
+      + 'Пишу лише тоді, коли є небезпечне явище. /now — чи можна виходити зараз?',
     );
     await tg.setMyShortDescription('Попередження про небезпечну погоду');
     summary.descriptions = true;

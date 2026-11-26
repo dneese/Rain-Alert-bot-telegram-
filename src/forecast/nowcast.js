@@ -31,6 +31,13 @@ function localIsoToMs(iso) {
   return Date.UTC(y, mo - 1, d, h || 0, mi || 0);
 }
 
+// Локальний час «HH:MM» із мілісекунд local-часу.
+function hhmm(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+}
+
 export function intensityLevel(mm) {
   const v = Number(mm) || 0;
   for (const item of INTENSITY) {
@@ -61,11 +68,14 @@ export function buildNowcast(payload, opts = {}) {
       rainingNow: false,
       kind: null,
       startsInMin: null,
+      startsAtLabel: '',
       endsInMin: null,
+      endsAtLabel: '',
       totalMm: 0,
       peakMm: 0,
       peakIntensity: INTENSITY[0],
       bars: [],
+      timeline: [],
       advice: 'unknown',
     };
   }
@@ -97,12 +107,15 @@ export function buildNowcast(payload, opts = {}) {
   // Коли почнеться опад.
   const wetFuture = future.filter((b) => b.mm >= WET_MM);
   const startsInMin = wetFuture.length ? wetFuture[0].inMin : null;
+  const startsAtLabel = startsInMin === null ? '' : hhmm(nowLocalMs + startsInMin * 60000);
 
   // Коли припиниться (якщо йде зараз).
   let endsInMin = null;
+  let endsAtLabel = '';
   if (rainingNow) {
     const dry = future.find((b) => b.mm < WET_MM);
     endsInMin = dry ? dry.inMin : null;
+    if (dry) endsAtLabel = hhmm(nowLocalMs + dry.inMin * 60000);
   }
 
   const windowBuckets = buckets.filter((b) => b.inMin >= -STEP_MIN && b.inMin <= HORIZON_MIN);
@@ -119,6 +132,24 @@ export function buildNowcast(payload, opts = {}) {
     bars.push({ inMin: at, mm: Math.round(mm * 100) / 100, level: intensityLevel(mm) });
   }
 
+  // Вікна опадів у найближчі 2 години — для текстового таймлайну.
+  // (ASCII-графіка більше немає: вона лише плутала.)
+  const timeline = [];
+  for (const b of windowBuckets) {
+    if (b.mm < WET_MM) continue;
+    const last = timeline[timeline.length - 1];
+    if (last && last.endInMin === b.inMin) {
+      last.endInMin = b.inMin + STEP_MIN;
+      last.mm = Math.max(last.mm, b.mm);
+    } else {
+      timeline.push({ startInMin: b.inMin, endInMin: b.inMin + STEP_MIN, mm: b.mm });
+    }
+  }
+  for (const w of timeline) {
+    w.from = hhmm(nowLocalMs + w.startInMin * 60000);
+    w.to = hhmm(nowLocalMs + w.endInMin * 60000);
+  }
+
   let advice = 'dry';
   if (kind === 'thunder' || kind === 'hail') advice = 'storm';
   else if (rainingNow) advice = 'raining';
@@ -131,11 +162,14 @@ export function buildNowcast(payload, opts = {}) {
     rainingNow,
     kind,
     startsInMin,
+    startsAtLabel,
     endsInMin,
+    endsAtLabel,
     totalMm,
     peakMm: Math.round(peak.mm * 100) / 100,
     peakIntensity,
     bars,
+    timeline,
     advice,
     horizonMin: HORIZON_MIN,
     nowLocalMs,

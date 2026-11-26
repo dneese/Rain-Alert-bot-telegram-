@@ -7,8 +7,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderRich } from '../src/rich.js';
-import { buildForecastCard } from '../src/alerts/card.js';
 import { buildAlertModel } from '../src/alerts/soon.js';
+import { buildOverviewModel } from '../src/alerts/overview.js';
 import {
   buildDashboard, buildSettingsScreen, buildLocationsScreen, buildOwmScreen,
   buildNowcastScreen, buildAboutScreen, buildHelpScreen,
@@ -57,30 +57,31 @@ function assertAllowed(html, label) {
   assert.equal(opens, closes, `${label}: незбалансовані теги (відкрито ${opens}, закрито ${closes})`);
 }
 
-function makeDay() {
-  const hours = new Array(24).fill(null);
-  hours[9] = {
-    hour: 9, code: 61, kind: 'rain', icon: '🌧', descKey: 'desc_rain',
-    precipMm: 3.2, precipProb: 80, tempC: 7, apparentC: 4,
-    windKmh: 15, gustKmh: 30, visibility: 10000,
-    isPrecip: true, isSnow: false, isThunder: false,
-    severity: 1, severityType: 'rain', severityParts: [],
-  };
-  hours[15] = { ...hours[9], hour: 15, code: 95, kind: 'thunder', icon: '⛈', descKey: 'desc_thunder', severity: 2, severityType: 'storm' };
-  return { dateKey: '2026-11-26', hours, maxSeverity: 2, precipSum: 6.4, maxTemp: 9, minTemp: 2 };
-}
-
-test('картка прогнозу: усі теги дозволені Telegram', () => {
-  const card = buildForecastCard({
-    dateKey: '2026-11-26',
-    day: makeDay(),
-    locationName: 'Львів',
+function overviewModel() {
+  return buildOverviewModel({
     lang: 'uk',
-    isToday: true,
-    nowHour: 9,
+    places: [{
+      name: 'Львів',
+      events: [{
+        dateKey: '2026-11-26',
+        startHour: 9,
+        endHour: 17,
+        severity: 2,
+        kind: 'rain',
+        type: 'rain',
+        metric: {
+          maxPrecip: 3.2, maxProb: 80, maxGust: null,
+          maxTemp: null, minTemp: null, minVisibility: null,
+        },
+      }],
+    }],
+    todayKey: '2026-11-26',
     updatedAt: Date.now(),
   });
-  assertAllowed(card.text, 'картка');
+}
+
+test('огляд небезпечних явищ: усі теги дозволені Telegram', () => {
+  assertAllowed(renderRich(overviewModel()), 'огляд');
 });
 
 test('попередження: усі теги дозволені Telegram', () => {
@@ -90,6 +91,7 @@ test('попередження: усі теги дозволені Telegram', ()
     place: 'Львів',
     lang: 'uk',
     severity: 3,
+    todayKey: '2026-11-26',
     metric: { maxPrecip: 12.4, maxProb: 90, maxGust: 60, maxTemp: 25, minTemp: 15 },
   });
   assertAllowed(renderRich(model), 'попередження');
@@ -105,7 +107,7 @@ test('усі екрани інтерфейсу: лише дозволені те
     dashboard: buildDashboard({
       lang: 'uk',
       locations: [{ id: 1, name: 'Львів', lat: 49.84, lon: 24.01, is_default: 1 }],
-      rows: [['⭐ Львів', '🌧 7°', '🟠 14:00 — 18:00']],
+      rows: [{ name: 'Львів', temp: '🌧 7°', risk: '🟠 дощ 14:00–18:00', default: true }],
       settings, paused: false, version: '2.0.0', updatedAt: Date.now(), hasKey: true,
     }),
     settings: buildSettingsScreen({ lang: 'uk', settings, paused: false, hasKey: true }),
@@ -116,10 +118,12 @@ test('усі екрани інтерфейсу: лише дозволені те
     nowcast: buildNowcastScreen({
       lang: 'uk', place: 'Львів',
       nowcast: {
-        available: true, advice: 'leave_now', startsInMin: 20, endsInMin: null,
-        rainingNow: false, totalMm: 1.2,
+        available: true, advice: 'leave_now', startsInMin: 20, startsAtLabel: '12:20',
+        endsInMin: null, rainingNow: false, totalMm: 1.2,
+        timeline: [{ startInMin: 20, endInMin: 35, mm: 0.8, from: '12:20', to: '12:35' }],
         bars: Array.from({ length: 8 }, (_, i) => ({ inMin: i * 15, mm: i === 3 ? 0.8 : 0 })),
       },
+      current: { tempC: 7, apparentC: 4, gustKmh: 30 },
       updatedAt: Date.now(),
     }),
     about: buildAboutScreen({ lang: 'uk', version: '2.0.0', settings, hasKey: true }),
@@ -137,16 +141,30 @@ test('жоден екран не перевищує ліміт 32768 симво�
     notify_heat: 1, notify_cold: 1,
   };
   const html = renderRich([
-    buildForecastCard({
-      dateKey: '2026-11-26', day: makeDay(), locationName: 'Дуже довга назва локації '.repeat(5),
-      lang: 'uk', isToday: true, nowHour: 9, updatedAt: Date.now(),
-    }).model,
+    buildOverviewModel({
+      lang: 'uk',
+      places: [{
+        name: 'Дуже довга назва локації '.repeat(5),
+        events: [{
+          dateKey: '2026-11-26', startHour: 9, endHour: 17, severity: 2,
+          kind: 'rain', type: 'rain',
+          metric: {
+            maxPrecip: 3.2, maxProb: 80, maxGust: null,
+            maxTemp: null, minTemp: null, minVisibility: null,
+          },
+        }],
+      }],
+      todayKey: '2026-11-26',
+      updatedAt: Date.now(),
+    }),
     buildDashboard({
       lang: 'uk',
       locations: Array.from({ length: 30 }, (_, i) => ({
         id: i, name: `Локація ${i}`, lat: 49.84, lon: 24.01, is_default: i === 0 ? 1 : 0,
       })),
-      rows: Array.from({ length: 30 }, (_, i) => [`Локація ${i}`, '🌧 7°', '🟠 14:00 — 18:00']),
+      rows: Array.from({ length: 30 }, (_, i) => ({
+        name: `Локація ${i}`, temp: '🌧 7°', risk: '🟠 дощ 14:00–18:00', default: i === 0,
+      })),
       settings, paused: false, version: '2.0.0', updatedAt: Date.now(), hasKey: true,
     }),
   ].flat());

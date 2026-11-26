@@ -33,7 +33,7 @@ test('усі мови мають однакові ключі та не поро�
 
 test('підстановка параметрів працює', () => {
   assert.match(t('uk', 'location_saved', { place: 'Львів' }), /Львів/);
-  assert.match(t('en', 'card_title', { place: 'Lviv', date: '26.11.2026' }), /Lviv/);
+  assert.match(t('en', 'now_go_now', { min: 20 }), /20/);
   assert.equal(t('uk', 'unknown_key'), 'unknown_key');
 });
 

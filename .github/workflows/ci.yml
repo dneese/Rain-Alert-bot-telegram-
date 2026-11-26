@@ -1,0 +1,30 @@
+name: CI
+
+# Простий CI: перевіряє, що тести проходять. Ніякого автодеплою —
+# воркер публікується вручну (npm run deploy), тож CI не має доступу
+# до секретів і ніколи не може зламати бот у production.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Run tests
+        run: npm test

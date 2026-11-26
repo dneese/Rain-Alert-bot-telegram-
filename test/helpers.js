@@ -13,7 +13,6 @@ export class FakeStore {
     this.users = opts.users || [];
     this.locations = opts.locations || [];
     this.settings = new Map(opts.settings || []);
-    this.topics = new Map(opts.topics || []);
     this.cache = new Map(opts.cache || []);
     this.pending = new Map();
     this.nextLocationId = 100;
@@ -111,10 +110,6 @@ export class FakeStore {
     return current;
   }
 
-  async getTopics(chatId) {
-    return this.topics.get(chatId) || {};
-  }
-
   // ---------- pending ----------
 
   async getPending(chatId) {
@@ -146,17 +141,6 @@ export class FakeStore {
     return key || '';
   }
 
-  async upsertTopic(chatId, topicKey, threadId, name) {
-    const map = this.topics.get(chatId) || {};
-    map[topicKey] = { chat_id: chatId, topic_key: topicKey, thread_id: threadId, name };
-    this.topics.set(chatId, map);
-  }
-
-  async deleteTopic(chatId, topicKey) {
-    const map = this.topics.get(chatId) || {};
-    delete map[topicKey];
-  }
-
   // ---------- кеш прогнозу ----------
 
   async getCachedForecast(cacheKey) {
@@ -172,6 +156,25 @@ export class FakeStore {
       .filter((m) => m.chat_id === chatId && m.location_id === locationId
         && m.kind === 'forecast' && m.marker === '')
       .sort((a, b) => (a.date_key < b.date_key ? -1 : 1));
+  }
+
+  async listLegacyCards(chatId) {
+    return this.messages
+      .filter((m) => m.chat_id === chatId && m.kind === 'forecast' && m.marker === '')
+      .sort((a, b) => a.id - b.id);
+  }
+
+  async listMessages(chatId, locationId) {
+    return this.messages
+      .filter((m) => m.chat_id === chatId && m.location_id === locationId)
+      .sort((a, b) => a.id - b.id);
+  }
+
+  async getMessageByMarker(chatId, locationId, kind, marker) {
+    return this.messages.find((m) => (
+      m.chat_id === chatId && m.location_id === locationId
+      && m.kind === kind && (m.marker || '') === (marker || '')
+    )) || null;
   }
 
   async upsertMessage(row) {

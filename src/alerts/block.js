@@ -1,222 +1,123 @@
-// Синхронізація блоку карток прогнозу в чаті.
-// Логіка 1:1 з Apps Script (версії 17–21):
-//  - картки йдуть у хронологічному порядку: сьогодні → завтра → далі;
-//  - Telegram не дозволяє видаляти повідомлення старші за 48 год, тому блок
-//    пересилається заново задовго до цієї межі (36 год);
-//  - якщо якусь картку вже не можна видалити — не пересилаємо блок (інакше
-//    з'явиться дубль), а редагуємо на місці;
-//  - дата, яка зникла з прогнозу, видаляється окремо.
+// Огляд небезпечних явищ: ОДНЕ повідомлення на чат.
+//
+// Правило: бот не засмічує чат. Натиснули «⚠️ Небезпечні явища» (або
+// «🔄 Оновити») — бот редагує одне й те саме повідомлення, а не створює
+// нові. Старі картки прогнозу (kind='forecast') видаляються при першому
+// оновленні, щоб у чаті не залишилося сміття.
 
-import { buildForecastCard, textHash } from './card.js';
-import { hoursSince } from '../util/time.js';
-
-async function sendCard(tg, chatId, threadId, card, keyboard) {
-  const opts = {
-    reply_markup: keyboard,
-    message_thread_id: threadId || undefined,
-  };
-  try {
-    const msg = card && card.model
-      ? await tg.sendModel(chatId, card.model, opts)
-      : await tg.sendMessage(chatId, card.text, opts);
-    return msg && msg.message_id;
-  } catch (err) {
-    const desc = String(err.description || '').toLowerCase();
-    if (threadId && (desc.includes('topic') || desc.includes('thread') || desc.includes('message thread'))) {
-      // Тему видалили або вона недоступна — надсилаємо в основний чат.
-      const msg = card && card.model
-        ? await tg.sendModel(chatId, card.model, { reply_markup: keyboard })
-        : await tg.sendMessage(chatId, card.text, { reply_markup: keyboard });
-      return msg && msg.message_id;
-    }
-    throw err;
-  }
+async function sendOverview(tg, chatId, model, keyboard) {
+  const msg = await tg.sendModel(chatId, model, { reply_markup: keyboard });
+  return msg && msg.message_id;
 }
 
-async function editCard(tg, chatId, messageId, card, keyboard) {
+async function editOverview(tg, chatId, messageId, model, keyboard) {
   try {
-    if (card && card.model) {
-      await tg.editModel(chatId, messageId, card.model, { reply_markup: keyboard });
-    } else {
-      await tg.editMessageText(chatId, messageId, card.text, { reply_markup: keyboard });
-    }
+    await tg.editModel(chatId, messageId, model, { reply_markup: keyboard });
     return 'edited';
   } catch (err) {
-    const desc = String(err.description || '').toLowerCase();
+    const desc = String(err.description || err.message || '').toLowerCase();
     if (desc.includes('not found')) return 'gone';
-    if (desc.includes('message is not modified')) return 'same';
+    if (desc.includes('not modified')) return 'same';
     return 'error';
   }
 }
 
-// dayTexts: { [dateKey]: { text, hash } }
-// dayInfo:  { [dateKey]: day } (потрібен для maxSeverity)
-export async function syncForecastBlock(opts) {
+// Прибираємо старі картки прогнозу (по одному повідомленню на день).
+// locationIds — лише для сумісності: прибираємо ВСІ старі картки чату,
+// навіть якщо локацію вже видалили.
+async function cleanupLegacyCards(tg, store, chatId, locationIds = []) {
+  let removed = 0;
+  const legacy = typeof store.listLegacyCards === 'function'
+    ? await store.listLegacyCards(chatId)
+    : [];
+  const cards = legacy.length
+    ? legacy
+    : (await Promise.all(locationIds.map((id) => store.listCards(chatId, id)))).flat();
+  for (const card of cards) {
+    if (card.message_id) {
+      const del = await tg.deleteMessage(chatId, card.message_id);
+      if (del.status === 'dead') {
+        // Telegram не дає видалити повідомлення старші за 48 год — забуваємо рядок.
+        await store.deleteMessageRow(card.id);
+        continue;
+      }
+    }
+    await store.deleteMessageRow(card.id);
+    removed += 1;
+  }
+  return removed;
+}
+
+export async function syncOverviewMessage(opts) {
   const {
-    tg, store, cfg, chatId, location, lang, dayTexts, todayKey, threadId, keyboard,
-    now = Date.now(),
+    tg, store, chatId, model, keyboard, now = Date.now(),
+    locationIds = [], editMessageId = null,
   } = opts;
 
-  const locationId = location.id;
-  const result = { sent: [], edited: [], deleted: [], skipped: null };
+  const result = { sent: 0, edited: 0, removed: 0 };
 
-  const cards = await store.listCards(chatId, locationId);
-  const usableDates = Object.keys(dayTexts).sort();
+  // 1) Чистимо старі картки прогнозу.
+  result.removed = await cleanupLegacyCards(tg, store, chatId, locationIds);
 
-  const cardByDate = new Map();
-  for (const card of cards) cardByDate.set(card.date_key, card);
+  // 2) Знаходимо наше повідомлення-огляд (location_id = 0 — на весь чат).
+  let existing = await store.getMessageByMarker(chatId, 0, 'overview', '');
 
-  // 1) Дати, яких більше немає в прогнозі — видаляємо.
-  for (const card of cards) {
-    if (usableDates.includes(card.date_key)) continue;
-    if (card.state === 'dead' || !card.message_id) {
-      await store.deleteMessageRow(card.id);
-      continue;
-    }
-    const age = hoursSince(card.sent_at, now);
-    if (age >= cfg.alerts.cardDeadHours) {
-      await store.markMessageDead(card.id);
-      continue;
-    }
-    const del = await tg.deleteMessage(chatId, card.message_id);
-    if (del.status === 'deleted' || del.status === 'gone') {
-      await store.deleteMessageRow(card.id);
-      result.deleted.push(card.date_key);
-    } else if (del.status === 'dead') {
-      await store.markMessageDead(card.id);
-    }
-  }
-
-  const alive = [];
-  for (const card of cards) {
-    if (!usableDates.includes(card.date_key)) continue;
-    if (card.state === 'dead') continue;
-    alive.push(card);
-  }
-  alive.sort((a, b) => (a.date_key < b.date_key ? -1 : 1));
-
-  const missing = usableDates.filter((d) => !alive.some((c) => c.date_key === d));
-  const forced = Boolean(await store.getReorderMark(chatId, locationId));
-
-  const firstAlive = alive.length ? alive[0].date_key : null;
-  const needReorder = Boolean(firstAlive) && usableDates.some((d) => d < firstAlive);
-  let oldestAge = 0;
-  for (const card of alive) {
-    const age = hoursSince(card.sent_at, now);
-    if (age !== null && age !== undefined && age > oldestAge) oldestAge = age;
-  }
-  const needRefresh = alive.length > 0 && oldestAge >= cfg.alerts.cardTtlHours;
-
-  const undeletable = alive.some((card) => (
-    card.state === 'dead' || hoursSince(card.sent_at, now) >= cfg.alerts.cardDeadHours
-  ));
-
-  const sendDates = async (dates) => {
-    for (const dateKey of dates) {
-      const info = dayTexts[dateKey];
-      if (!info) continue;
-      const messageId = await sendCard(tg, chatId, threadId, info, keyboard);
-      if (!messageId) continue;
-      await store.upsertMessage({
-        chat_id: chatId,
-        location_id: locationId,
-        date_key: dateKey,
-        kind: 'forecast',
-        marker: '',
-        message_id: messageId,
-        thread_id: threadId || null,
-        state: 'live',
-        content_hash: info.hash,
-        sent_at: now,
-      });
-      result.sent.push(dateKey);
-    }
-  };
-
-  // Блок немає взагалі або всі картки зникли — відновлюємо його.
-  if (!alive.length) {
-    if (!missing.length && !forced) return result;
-    await sendDates(missing.length ? missing : usableDates);
-    if (!missing.length) await store.clearReorderMark(chatId, locationId);
-    return result;
-  }
-
-  if (needReorder || needRefresh || forced) {
-    if (!undeletable) {
-      // 2) Переставляємо блок: видаляємо всі картки й надсилаємо заново
-      //    у хронологічному порядку.
-      let failed = false;
-      for (const card of alive) {
-        const del = await tg.deleteMessage(chatId, card.message_id);
-        if (del.status === 'deleted' || del.status === 'gone') {
-          await store.deleteMessageRow(card.id);
-        } else {
-          failed = true;
-          if (del.status === 'dead') await store.markMessageDead(card.id);
-        }
-      }
-      if (!failed) {
-        await sendDates(usableDates);
-        await store.clearReorderMark(chatId, locationId);
-        return result;
-      }
-      // Частину видалити не вдалося — редагуємо на місці, щоб не було дублів.
-      await store.setReorderMark(chatId, locationId);
+  // Якщо користувач натиснув кнопку на ІНШОМУ повідомленні (наприклад,
+  // на щойно надісланому дашборді) — переносимо огляд туди, а старе
+  // повідомлення видаляємо, щоб у чаті не було двох оглядів.
+  let targetId = null;
+  if (existing && existing.message_id && existing.state !== 'dead') {
+    if (editMessageId && Number(editMessageId) !== Number(existing.message_id)) {
+      await tg.deleteMessage(chatId, existing.message_id);
+      await store.deleteMessageRow(existing.id);
+      existing = null;
     } else {
-      // Є картка, яку Telegram не дає видалити — перестановка створила б дубль.
-      await store.setReorderMark(chatId, locationId);
+      targetId = existing.message_id;
     }
   }
+  if (!targetId && editMessageId) targetId = editMessageId;
 
-  // 3) Звичайне оновлення карток на місці + відновлення зниклих.
-  for (const dateKey of usableDates) {
-    const info = dayTexts[dateKey];
-    if (!info) continue;
-    const card = cardByDate.get(dateKey);
-    if (!card || !card.message_id) {
-      if (!card) {
-        await sendDates([dateKey]);
-      }
-      continue;
-    }
-    if (card.state === 'dead') continue;
-
-    const age = hoursSince(card.sent_at, now);
-    const isToday = dateKey === todayKey;
-    // Пороги задано у мілісекундах, age — у годинах.
-    const staleHours = (cfg.alerts.staleStampMs || 6 * 3600000) / 3600000;
-    const futureHours = (cfg.alerts.futureStaleMs || 12 * 3600000) / 3600000;
-    const throttle = isToday ? staleHours : futureHours;
-
-    // Змінився вміст — оновлюємо не частіше ніж раз на throttle.
-    // Вміст той самий — лише оновлюємо «позначку часу» з тією ж частотою.
-    const shouldPush = !Number.isFinite(age) || age >= throttle;
-
-    if (!shouldPush) continue;
-
-    const status = await editCard(tg, chatId, card.message_id, info, keyboard);
+  // 3) Редагуємо на місці.
+  if (targetId) {
+    const status = await editOverview(tg, chatId, targetId, model, keyboard);
     if (status === 'edited' || status === 'same') {
       await store.upsertMessage({
         chat_id: chatId,
-        location_id: locationId,
-        date_key: dateKey,
-        kind: 'forecast',
+        location_id: 0,
+        date_key: '',
+        kind: 'overview',
         marker: '',
-        message_id: card.message_id,
-        thread_id: threadId || null,
+        message_id: targetId,
         state: 'live',
-        content_hash: info.hash,
         sent_at: now,
       });
-      result.edited.push(dateKey);
-    } else if (status === 'gone') {
-      // Користувач видалив картку — повернемо її разом із блоком (порядок дат).
-      await store.deleteMessageRow(card.id);
-      await store.setReorderMark(chatId, locationId);
+      result.edited = 1;
+      return result;
+    }
+    if (status === 'gone') {
+      const row = await store.getMessageByMarker(chatId, 0, 'overview', '');
+      if (row) await store.deleteMessageRow(row.id);
+      targetId = null;
     }
   }
 
+  // 4) Повідомлення немає (або користувач його видалив) — створюємо нове.
+  const messageId = await sendOverview(tg, chatId, model, keyboard);
+  if (messageId) {
+    await store.upsertMessage({
+      chat_id: chatId,
+      location_id: 0,
+      date_key: '',
+      kind: 'overview',
+      marker: '',
+      message_id: messageId,
+      state: 'live',
+      sent_at: now,
+    });
+    result.sent = 1;
+  }
   return result;
 }
 
-export { buildForecastCard, textHash };
+export { cleanupLegacyCards };
+export default syncOverviewMessage;

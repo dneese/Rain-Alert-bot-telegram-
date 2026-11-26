@@ -6,10 +6,10 @@
 //   - lastwin: якщо нове вікно — це зсув попереднього, не нагадуємо двічі.
 
 import { t } from '../i18n/index.js';
-import { esc, bold } from '../util/html.js';
-import { h, p, ul, table, aside, footer, renderRich } from '../rich.js';
-import { formatDate, rangeLabel, localParts } from '../util/time.js';
-import { SEV_ICON } from '../ui/screens.js';
+import { esc } from '../util/html.js';
+import { h, p, ul, renderRich } from '../rich.js';
+import { rangeLabel, localParts } from '../util/time.js';
+import { dayLabel } from './overview.js';
 
 const KIND_PRIORITY = { storm: 3, snow: 2, rain: 1 };
 
@@ -79,7 +79,7 @@ export function findDangerWindows(analysis, horizonHours = 24) {
   return out;
 }
 
-function titleFor(kind, lang) {
+function alertTitle(kind, lang) {
   if (kind === 'storm') return t(lang, 'soon_storm_title');
   if (kind === 'snow') return t(lang, 'soon_snow_title');
   if (kind === 'wind') return t(lang, 'soon_wind_title');
@@ -104,42 +104,45 @@ function severityText(severity, lang) {
 }
 
 export function buildAlertModel(opts) {
-  const { kind, win, place, lang, severity, metric } = opts;
-  const dateText = formatDate(win.dateKey, lang);
-  const range = rangeLabel(win.startHour, Math.min(win.endHour + 1, 24));
+  const {
+    kind, win, place, lang, severity, metric, todayKey,
+  } = opts;
+  const when = `${dayLabel(win.dateKey, todayKey || win.dateKey, lang)}, ${rangeLabel(win.startHour, Math.min(win.endHour + 1, 24))}`;
 
   const details = [];
   if (metric) {
-    if ((kind === 'rain' || kind === 'snow' || kind === 'storm') && metric.maxPrecip > 0) {
-      details.push(`${metric.maxPrecip.toFixed(1)} ${t(lang, 'unit_mm')}`);
+    const to = t(lang, 'up_to');
+    const isWet = kind === 'rain' || kind === 'snow' || kind === 'storm';
+    if (isWet && metric.maxPrecip > 0) {
+      const icon = kind === 'snow' ? '❄️' : '☔';
+      details.push(`${icon} ${to} ${metric.maxPrecip.toFixed(1)} ${t(lang, 'unit_mm')}`);
     }
     if (kind === 'wind' && metric.maxGust !== null) {
-      details.push(`${Math.round(metric.maxGust)} ${t(lang, 'unit_kmh')}`);
+      details.push(`💨 ${to} ${Math.round(metric.maxGust)} ${t(lang, 'unit_kmh')}`);
     }
     if (kind === 'heat' && metric.maxTemp !== null) {
-      details.push(`+${Math.round(metric.maxTemp)}°C`);
+      details.push(`🥵 ${to} +${Math.round(metric.maxTemp)}${t(lang, 'unit_c')}`);
     }
     if (kind === 'cold' && metric.minTemp !== null) {
-      details.push(`${Math.round(metric.minTemp)}°C`);
+      details.push(`🥶 ${to} ${Math.round(metric.minTemp)}${t(lang, 'unit_c')}`);
     }
-  }
-  if (metric && metric.maxProb !== null && metric.maxProb > 0) {
-    details.push(`${t(lang, 'prob')} ${Math.round(metric.maxProb)}%`);
+    if (metric.maxProb !== null && metric.maxProb > 0) {
+      details.push(`${t(lang, 'prob')} ${Math.round(metric.maxProb)}%`);
+    }
   }
 
   const advice = adviceFor(kind, lang)
     .split(/,\s*/)
-    .map((s) => s.trim())
+    .map((s) => s.trim().replace(/[.。]\s*$/, ''))
     .filter(Boolean);
 
+  // Одне повідомлення — одна думка: ЩО → КОЛИ → НАСКІЛЬКИ → ЩО РОБИТИ.
   const blocks = [];
-  blocks.push(h(2, `${SEV_ICON[severity] || '🟡'} ${titleFor(kind, lang)}`));
-  blocks.push(table(['📍', '🕒', '📌'], [[
-    `<b>${esc(place)}</b>`,
-    `${esc(dateText)} · ${esc(range)}`,
-    details.length ? esc(details.join(' · ')) : '—',
-  ]], { align: ['left', 'left', 'left'] }));
-  blocks.push(aside(`<b>${esc(severityText(severity, lang))}</b>`));
+  blocks.push(h(2, alertTitle(kind, lang)));
+  blocks.push(p(`📍 <b>${esc(place)}</b>`));
+  blocks.push(p(`📅 <b>${esc(when)}</b>`));
+  if (details.length) blocks.push(p(details.join(' · ')));
+  blocks.push(p(esc(severityText(severity, lang))));
   if (advice.length) blocks.push(ul(advice.map((a) => esc(a))));
   return blocks;
 }
@@ -155,7 +158,7 @@ export function buildAlertText(opts) {
 export async function maybeSendAlert(opts) {
   const {
     tg, store, cfg, chatId, lang, locationId, kind, win, severity,
-    metric, place, threadId, now = Date.now(),
+    metric, place, todayKey, now = Date.now(),
   } = opts;
 
   const key = `soon|${chatId}|${locationId}|${win.dateKey}|${win.startHour}|${kind}`;
@@ -188,10 +191,9 @@ export async function maybeSendAlert(opts) {
     }
   }
 
-  const model = buildAlertModel({ kind, win, place, lang, severity, metric });
+  const model = buildAlertModel({ kind, win, place, lang, severity, metric, todayKey });
   try {
     await tg.sendModel(chatId, model, {
-      message_thread_id: threadId || undefined,
       disable_notification: severity < 3,
     });
   } catch (err) {
@@ -226,6 +228,7 @@ export async function processLocationAlerts(opts) {
 
   const results = [];
   const localHour = localParts(now, analysis.utcOffsetSec).hour;
+  const todayKey = analysis.now.dateKey;
 
   for (const sub of subscribers) {
     const settings = sub.settings;
@@ -248,7 +251,7 @@ export async function processLocationAlerts(opts) {
         severity: soon.severity,
         metric,
         place: location.name || `${location.lat.toFixed(2)}, ${location.lon.toFixed(2)}`,
-        threadId: sub.alertThreadId,
+        todayKey,
         now,
       });
       results.push({ chatId: sub.chatId, kind: soon.kind, ...res });
@@ -268,7 +271,7 @@ export async function processLocationAlerts(opts) {
         severity: danger.severity,
         metric,
         place: location.name || `${location.lat.toFixed(2)}, ${location.lon.toFixed(2)}`,
-        threadId: sub.alertThreadId,
+        todayKey,
         now,
       });
       results.push({ chatId: sub.chatId, kind: danger.kind, ...res });

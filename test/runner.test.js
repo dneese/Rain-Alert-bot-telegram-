@@ -1,5 +1,5 @@
-// Інтеграційний тест цикла прогнозу: кластеризація, картки, порядок дат,
-// дедуплікація попереджень, stale-дані.
+// Інтеграційний тест цикла: кластеризація, ОДИН огляд на чат,
+// порядок і дублікати попереджень, stale-дані.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -92,6 +92,11 @@ function withFetchMock(payloadForLat, fetchLog) {
 
 const cfg = makeConfig();
 
+const settings = [[100, {
+  chat_id: 100, interval_min: 15, lead_hours: 6, quiet_start: null, quiet_end: null,
+  notify_rain: 1, notify_snow: 1, notify_storm: 1, notify_wind: 1, notify_heat: 1, notify_cold: 1,
+}]];
+
 test('прогноз для кожної локації береться з її власного кластера', async () => {
   const now = Date.UTC(2026, 10, 26, 10, 0, 0);
   const latA = 49.84;
@@ -124,25 +129,22 @@ test('прогноз для кожної локації береться з її
     restore();
   }
 
-  const texts = tg.sent.map((m) => m.text);
-  const lviv = texts.find((x) => x.includes('Львів'));
-  const kyiv = texts.find((x) => x.includes('Київ'));
-  assert.ok(lviv, 'є картка для Львова');
-  assert.ok(kyiv, 'є картка для Києва');
-  assert.match(lviv, /11°C/, 'у картці Львова — температура з його прогнозу');
-  assert.match(kyiv, /22°C/, 'у картці Києва — температура з його прогнозу');
+  // Огляд — ОДНЕ повідомлення на чат, з обома локаціями.
+  assert.equal(tg.sent.length, 1, 'одне повідомлення на чат, а не по одному на день');
+  const text = tg.sent[0].text;
+  assert.match(text, /Львів/);
+  assert.match(text, /Київ/);
+  assert.match(text, /11°/, 'у Львова — температура з його прогнозу');
+  assert.match(text, /22°/, 'у Києва — температура з його прогнозу');
   assert.equal(fetchLog.length, 1, 'робимо один запит Open-Meteo (для локації без кешу)');
 });
 
-test('cron-режим НЕ надсилає картки прогнозу — лише попередження', async () => {
+test('cron-режим НЕ надсилає огляд — лише попередження', async () => {
   const now = Date.UTC(2026, 10, 26, 10, 0, 0);
   const store = new FakeStore({
     users: [{ chat_id: 100, lang: 'uk', enabled: 1 }],
     locations: [{ id: 1, chat_id: 100, name: 'Львів', lat: 49.84, lon: 24.01, is_default: 1 }],
-    settings: [[100, {
-      chat_id: 100, interval_min: 15, lead_hours: 6, quiet_start: null, quiet_end: null,
-      notify_rain: 1, notify_snow: 1, notify_storm: 1, notify_wind: 1, notify_heat: 1, notify_cold: 1,
-    }]],
+    settings,
   });
   const tg = new FakeTelegram();
   const fetchLog = [];
@@ -152,8 +154,8 @@ test('cron-режим НЕ надсилає картки прогнозу — л
     await runForecasts({ cfg, store, tg, now, cards: false });
     await runForecasts({ cfg, store, tg, now: now + 15 * 60000, cards: false });
 
-    const cards = await store.listCards(100, 1);
-    assert.equal(cards.length, 0, 'жодної картки прогнозу не створено');
+    const overview = await store.getMessageByMarker(100, 0, 'overview', '');
+    assert.equal(overview, null, 'жодного огляду не створено');
     const alerts = tg.sent.filter((m) => /наближається/.test(m.text));
     assert.equal(alerts.length, 1, 'попередження про дощ надіслано один раз');
   } finally {
@@ -161,7 +163,7 @@ test('cron-режим НЕ надсилає картки прогнозу — л
   }
 });
 
-test('картки створюються один раз і редагуються на місці', async () => {
+test('огляд створюється один раз і редагується на місці', async () => {
   const now = Date.UTC(2026, 10, 26, 10, 0, 0);
   const store = new FakeStore({
     users: [{ chat_id: 100, lang: 'uk', enabled: 1 }],
@@ -169,23 +171,25 @@ test('картки створюються один раз і редагують�
   });
   const tg = new FakeTelegram();
   const fetchLog = [];
-  const restore = withFetchMock(() => makePayload(now, { temp: 11 }), fetchLog);
+  const restore = withFetchMock(() => makePayload(now, { temp: 11, rainHour: 14, rainMm: 3 }), fetchLog);
 
   try {
     await runForecasts({ cfg, store, tg, now });
-    const firstCount = tg.sent.length;
-    assert.ok(firstCount >= 1, 'створено картки');
+    assert.equal(tg.sent.length, 1, 'одне повідомлення-огляд');
+    assert.match(tg.sent[0].text, /Небезпечні явища/);
+    assert.match(tg.sent[0].text, /дощ/);
 
     // Повторний запуск через 2 години — без дублів.
     await runForecasts({ cfg, store, tg, now: now + 2 * HOUR });
-    assert.equal(tg.sent.length, firstCount, 'дублів не створюємо');
+    assert.equal(tg.sent.length, 1, 'дублів не створюємо');
+    assert.equal(tg.edited.length, 1, 'редагуємо те саме повідомлення');
   } finally {
     restore();
   }
 
-  const cards = await store.listCards(100, 1);
-  assert.ok(cards.length >= 1);
-  assert.ok(cards.every((c) => c.date_key >= '2026-11-26'));
+  const overview = await store.getMessageByMarker(100, 0, 'overview', '');
+  assert.ok(overview);
+  assert.equal(overview.kind, 'overview');
 });
 
 test('попередження «заздалегідь» не дублюються між запусками', async () => {
@@ -193,10 +197,7 @@ test('попередження «заздалегідь» не дублюють�
   const store = new FakeStore({
     users: [{ chat_id: 100, lang: 'uk', enabled: 1 }],
     locations: [{ id: 1, chat_id: 100, name: 'Львів', lat: 49.84, lon: 24.01, is_default: 1 }],
-    settings: [[100, {
-      chat_id: 100, interval_min: 15, lead_hours: 6, quiet_start: null, quiet_end: null,
-      notify_rain: 1, notify_snow: 1, notify_storm: 1, notify_wind: 1, notify_heat: 1, notify_cold: 1,
-    }]],
+    settings,
   });
   const tg = new FakeTelegram();
   const fetchLog = [];
@@ -204,16 +205,62 @@ test('попередження «заздалегідь» не дублюють�
 
   try {
     // Перший запуск — кандидат, другий (через 15 хв) — попередження.
-    await runForecasts({ cfg, store, tg, now });
-    await runForecasts({ cfg, store, tg, now: now + 15 * 60000 });
+    await runForecasts({ cfg, store, tg, now, cards: false });
+    await runForecasts({ cfg, store, tg, now: now + 15 * 60000, cards: false });
     const alertsAfterSecond = tg.sent.filter((m) => /наближається/.test(m.text));
     assert.equal(alertsAfterSecond.length, 1, 'попередження надіслано один раз');
 
     // Третій запуск — дубля немає.
-    await runForecasts({ cfg, store, tg, now: now + 30 * 60000 });
+    await runForecasts({ cfg, store, tg, now: now + 30 * 60000, cards: false });
     const alertsAfterThird = tg.sent.filter((m) => /наближається/.test(m.text));
     assert.equal(alertsAfterThird.length, 1, 'дубль попередження не надсилаємо');
   } finally {
     restore();
   }
+});
+
+test('у чаті немає карток прогнозу на кожен день', async () => {
+  const now = Date.UTC(2026, 10, 26, 10, 0, 0);
+  const store = new FakeStore({
+    users: [{ chat_id: 100, lang: 'uk', enabled: 1 }],
+    locations: [{ id: 1, chat_id: 100, name: 'Львів', lat: 49.84, lon: 24.01, is_default: 1 }],
+  });
+  const tg = new FakeTelegram();
+  const fetchLog = [];
+  const restore = withFetchMock(() => makePayload(now, { temp: 11, rainHour: 14, rainMm: 3 }), fetchLog);
+
+  try {
+    await runForecasts({ cfg, store, tg, now });
+  } finally {
+    restore();
+  }
+
+  const cards = await store.listCards(100, 1);
+  assert.equal(cards.length, 0, 'жодної картки прогнозу');
+  assert.equal(tg.sent.length, 1, 'у чаті лише одне повідомлення, а не по одному на день');
+});
+
+test('cron-режим прибирає старі картки прогнозу з чату', async () => {
+  const now = Date.UTC(2026, 10, 26, 10, 0, 0);
+  const store = new FakeStore({
+    users: [{ chat_id: 100, lang: 'uk', enabled: 1 }],
+    locations: [{ id: 1, chat_id: 100, name: 'Львів', lat: 49.84, lon: 24.01, is_default: 1 }],
+  });
+  store.messages.push(
+    { id: 1, chat_id: 100, location_id: 1, date_key: '2026-11-26', kind: 'forecast', marker: '', message_id: 501 },
+    { id: 2, chat_id: 100, location_id: 1, date_key: '2026-11-27', kind: 'forecast', marker: '', message_id: 502 },
+  );
+  const tg = new FakeTelegram();
+  const fetchLog = [];
+  const restore = withFetchMock(() => makePayload(now, { temp: 11, rainHour: 14, rainMm: 3 }), fetchLog);
+
+  try {
+    const stats = await runForecasts({ cfg, store, tg, now, cards: false });
+    assert.equal(stats.removed, 2, 'дві старі картки прибрано');
+  } finally {
+    restore();
+  }
+
+  assert.equal((await store.listCards(100, 1)).length, 0, 'у БД більше немає карток');
+  assert.equal(tg.deleted.length, 2, 'повідомлення в Telegram теж видалено');
 });

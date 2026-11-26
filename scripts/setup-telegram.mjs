@@ -60,29 +60,29 @@ async function main() {
   console.log(`\nКоманди встановлено для ${done} мов (+ default)`);
 
   // 2) Опис бота (українська + англійська версії).
-  await api(token, 'setMyName', { name: '🌦 Дощовик ⛈' });
+  await api(token, 'setMyName', { name: '🌦 PogodaAlert' });
   await api(token, 'setMyDescription', {
-    description: 'Попередження про дощ, сніг, грози, вітер, жару та холод — заздалегідь. '
-      + 'Прогноз на 3 дні та попередження за кілька годин до негоди.',
+    description: 'Попередження про небезпечну погоду: дощ, сніг, грози, вітер, жара, холод.\n'
+      + 'Пишу лише тоді, коли є небезпечне явище. /now — чи можна виходити зараз?',
   });
   await api(token, 'setMyDescription', {
-    description: 'Advance warnings for rain, snow, storms, wind, heat and cold. '
-      + '3-day forecast and alerts a few hours before bad weather.',
+    description: 'Hazardous weather warnings: rain, snow, storms, wind, heat, cold.\n'
+      + 'I only write when there is a hazardous event. /now — should I go out right now?',
     language_code: 'en',
   });
   await api(token, 'setMyShortDescription', { short_description: 'Попередження про небезпечну погоду' });
   await api(token, 'setMyShortDescription', {
-    short_description: 'Advance severe-weather warnings',
+    short_description: 'Hazardous weather warnings',
     language_code: 'en',
   });
   console.log('Опис оновлено');
 
-  // 3) Теми + бічна панель + режим callback'ів (Bot API 10.5).
+  // 3) Без гілок: приватний чат — один звичайний потік.
   try {
     await api(token, 'setMySettings', {
-      has_topics_enabled: true,
+      has_topics_enabled: false,
       allows_users_to_create_topics: false,
-      has_topic_sidebar: true,
+      has_topic_sidebar: false,
       callback_query_mode: 'auto',
       can_join_groups: true,
       can_read_all_group_messages: false,
@@ -90,7 +90,7 @@ async function main() {
       supports_guest_queries: false,
       can_connect_to_business: false,
     });
-    console.log('setMySettings: OK');
+    console.log('setMySettings: OK (topics вимкнено)');
   } catch (err) {
     console.log(`setMySettings: ${err.message}`);
   }

@@ -7,9 +7,11 @@ import {
   h, p, ul, table, details, aside, footer, buttons, hr, quote, pre, mapBlock,
   renderRich, renderSimple,
 } from '../src/rich.js';
-import { buildForecastCard, textHash } from '../src/alerts/card.js';
 import { buildAlertModel } from '../src/alerts/soon.js';
-import { buildDashboard, buildNowcastScreen } from '../src/ui/screens.js';
+import { buildOverviewModel } from '../src/alerts/overview.js';
+import {
+  buildDashboard, buildNowcastScreen, nowcastVerdict, precipLine,
+} from '../src/ui/screens.js';
 
 const AMP = String.fromCharCode(38);
 const DOUBLE_ESCAPED = `${AMP}amp;amp;`;
@@ -69,34 +71,35 @@ test('simple fallback: таблиця стає текстом, details — ци�
   assert.ok(!text.includes('<details'), 'у звичайному повідомленні немає details');
 });
 
-test('картка прогнозу: rich-вивід без небезпечних тегів і без подвійного екранування', () => {
-  const hours = new Array(24).fill(null);
-  hours[9] = {
-    hour: 9, code: 61, kind: 'rain', icon: '🌧', descKey: 'desc_rain',
-    precipMm: 3.2, precipProb: 80, tempC: 7, apparentC: 4,
-    windKmh: 15, gustKmh: 30, visibility: 10000,
-    isPrecip: true, isSnow: false, isThunder: false,
-    severity: 1, severityType: 'rain', severityParts: [],
-  };
-  const day = { dateKey: '2026-11-26', hours, maxSeverity: 1, precipSum: 3.2, maxTemp: 9, minTemp: 2 };
-  const card = buildForecastCard({
-    dateKey: '2026-11-26',
-    day,
-    locationName: 'Київ & Ко',
+test('огляд небезпечних явищ: без таблиць, назва екранується один раз', () => {
+  const model = buildOverviewModel({
     lang: 'uk',
-    isToday: true,
-    nowHour: 9,
+    places: [{
+      name: 'Київ & Ко',
+      events: [{
+        dateKey: '2026-11-26',
+        startHour: 14,
+        endHour: 17,
+        severity: 2,
+        kind: 'rain',
+        type: 'rain',
+        metric: {
+          maxPrecip: 3.2, maxProb: 80, maxGust: null,
+          maxTemp: null, minTemp: null, minVisibility: null,
+        },
+      }],
+    }],
+    todayKey: '2026-11-26',
+    updatedAt: Date.now(),
   });
-  assert.ok(card.model.length > 5, 'картка має кілька блоків');
-  assert.ok(card.text.includes(`Київ ${AMP}amp; Ко`), 'назва локації екранується один раз');
-  assert.ok(!card.text.includes(DOUBLE_ESCAPED), 'немає подвійного екранування');
-  assert.ok(!card.text.includes('<br'), 'немає <br> — Telegram не підтримує');
-  assert.ok(card.text.includes('<footer'), 'у rich-режимі є footer');
-  assert.ok(
-    !renderSimple(card.model).includes('<footer'),
-    'у fallback-режимі footer перетворюється на курсив',
-  );
-  assert.equal(card.hash, textHash(card.text));
+  const html = renderRich(model);
+  assert.ok(model.length > 3, 'огляд має кілька блоків');
+  assert.ok(html.includes(`Київ ${AMP}amp; Ко`), 'назва локації екранується один раз');
+  assert.ok(!html.includes(DOUBLE_ESCAPED), 'немає подвійного екранування');
+  assert.ok(!html.includes('<br'), 'немає <br> — Telegram не підтримує');
+  assert.ok(!html.includes('<table'), 'в огляді немає таблиць');
+  assert.match(html, /<footer/);
+  assert.ok(!renderSimple(model).includes('<footer'), 'у fallback-режимі footer — курсив');
 });
 
 test('попередження: модель містить рівень небезпеки, місце та пораду', () => {
@@ -106,6 +109,7 @@ test('попередження: модель містить рівень неб�
     place: 'Львів',
     lang: 'uk',
     severity: 3,
+    todayKey: '2026-11-26',
     metric: { maxPrecip: 12.4, maxProb: 90, maxGust: 60, maxTemp: 25, minTemp: 15 },
   });
   const html = renderRich(model);
@@ -113,13 +117,16 @@ test('попередження: модель містить рівень неб�
   assert.match(html, /Львів/);
   assert.match(html, /12\.4 мм/);
   assert.ok(!html.includes('<br'));
+  // Рівень небезпеки не дублюється (emoji один раз).
+  const redCount = (html.match(/🔴/g) || []).length;
+  assert.equal(redCount, 1, 'емодзі рівня небезпеки — один раз');
 });
 
 test('дашборд і nowcast будуються без винятків', () => {
   const dash = buildDashboard({
     lang: 'uk',
     locations: [{ id: 1, name: 'Львів', lat: 49.84, lon: 24.01, is_default: 1 }],
-    rows: [['⭐ Львів', '🌧 7°', '🟠 14:00 — 18:00']],
+    rows: [{ name: 'Львів', temp: '🌧 7°', risk: '🟠 дощ 14:00–18:00', default: true }],
     settings: {
       interval_min: 15, lead_hours: 3, quiet_start: null, quiet_end: null,
       notify_rain: 1, notify_snow: 1, notify_storm: 1, notify_wind: 0,
@@ -139,16 +146,44 @@ test('дашборд і nowcast будуються без винятків', () 
     lang: 'uk',
     place: 'Львів',
     nowcast: {
-      available: true, advice: 'leave_now', startsInMin: 20, endsInMin: null,
-      rainingNow: false, totalMm: 1.2, bars: [
+      available: true, advice: 'leave_now', startsInMin: 20, startsAtLabel: '12:20',
+      endsInMin: null, rainingNow: false, totalMm: 1.2,
+      timeline: [{ startInMin: 20, endInMin: 35, mm: 0.8, from: '12:20', to: '12:35' }],
+      bars: [
         { inMin: 0, mm: 0 }, { inMin: 15, mm: 0 }, { inMin: 30, mm: 0.4 },
         { inMin: 45, mm: 0.8 }, { inMin: 60, mm: 0 }, { inMin: 75, mm: 0 },
         { inMin: 90, mm: 0 }, { inMin: 105, mm: 0 },
       ],
     },
+    current: { tempC: 7, apparentC: 4, gustKmh: 30 },
+    currentSource: 'Open-Meteo',
     updatedAt: Date.now(),
   });
   const ncHtml = renderRich(screen);
   assert.match(ncHtml, /Виходьте зараз/);
-  assert.match(ncHtml, /<pre>/);
+  assert.match(ncHtml, /12:20/);
+  // Жодних ASCII-графіків.
+  assert.ok(!ncHtml.includes('<pre>'), 'у nowcast немає ASCII-графіка');
+  assert.ok(!/▁|▂|▃|▄|█/.test(ncHtml), 'у nowcast немає символів графіка');
+});
+
+test('вердикт nowcast: одна відповідь, без дублювання', () => {
+  const verdict = nowcastVerdict({
+    available: true, advice: 'leave_now', startsInMin: 30, startsAtLabel: '14:00',
+  }, 'uk');
+  assert.match(verdict.text, /Виходьте зараз/);
+  assert.match(verdict.text, /30 хв/);
+  assert.match(verdict.text, /14:00/);
+
+  const dry = nowcastVerdict({ available: true, advice: 'dry' }, 'uk');
+  assert.match(dry.text, /сухо/);
+});
+
+test('рядок про опади: людською мовою, без графіка', () => {
+  const line = precipLine({
+    timeline: [{ from: '14:00', to: '16:00', mm: 0.8 }],
+    totalMm: 0.8,
+  }, 'uk');
+  assert.match(line, /14:00–16:00/);
+  assert.match(line, /0\.8 мм/);
 });

@@ -131,38 +131,23 @@ export class Store {
     await this.db.prepare('UPDATE locations SET is_default = 1 WHERE chat_id = ? AND id = ?').bind(chatId, id).run();
   }
 
-  // ---------- topics ----------
-
-  async getTopics(chatId) {
-    const res = await this.db.prepare('SELECT * FROM topics WHERE chat_id = ?').bind(chatId).all();
-    const map = {};
-    for (const row of res.results || []) map[row.topic_key] = row;
-    return map;
-  }
-
-  async upsertTopic(chatId, topicKey, threadId, name, iconColor) {
-    await this.db.prepare(
-      `INSERT INTO topics (chat_id, topic_key, thread_id, name, icon_color, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(chat_id, topic_key) DO UPDATE SET
-         thread_id = excluded.thread_id,
-         name = excluded.name,
-         icon_color = excluded.icon_color,
-         updated_at = excluded.updated_at`,
-    ).bind(chatId, topicKey, threadId, name || null, iconColor || null, now()).run();
-  }
-
-  async deleteTopic(chatId, topicKey) {
-    await this.db.prepare('DELETE FROM topics WHERE chat_id = ? AND topic_key = ?').bind(chatId, topicKey).run();
-  }
-
-  // ---------- messages (картки й попередження) ----------
+  // ---------- messages (огляди й попередження) ----------
 
   async listCards(chatId, locationId) {
     const res = await this.db.prepare(
       `SELECT * FROM messages WHERE chat_id = ? AND location_id = ? AND kind = 'forecast' AND marker = ''
        ORDER BY date_key ASC`,
     ).bind(chatId, locationId).all();
+    return res.results || [];
+  }
+
+  // Старі картки прогнозу (по одному повідомленню на день) — усі локації
+  // чату, включно з тими, локацію яких уже видалили. Їх треба прибрати.
+  async listLegacyCards(chatId) {
+    const res = await this.db.prepare(
+      `SELECT * FROM messages WHERE chat_id = ? AND kind = 'forecast' AND marker = ''
+       ORDER BY id ASC`,
+    ).bind(chatId).all();
     return res.results || [];
   }
 

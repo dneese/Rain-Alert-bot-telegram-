@@ -22,10 +22,11 @@ test('схема застосовується без помилок', async () =
     .prepare("SELECT name FROM sqlite_master WHERE type='table'")
     .all()
     .map((r) => r.name);
-  for (const t of ['users', 'locations', 'settings', 'topics', 'messages', 'sent_keys',
+  for (const t of ['users', 'locations', 'settings', 'messages', 'sent_keys',
     'candidates', 'reorder_marks', 'forecast_cache', 'pending', 'locks', 'meta']) {
     assert.ok(tables.includes(t), `є таблиця ${t}`);
   }
+  assert.ok(!tables.includes('topics'), 'таблиці topics більше немає — гілки прибрано');
 });
 
 test('upsert картки прогнозу: повторний запис не створює дубль', async () => {
@@ -77,7 +78,7 @@ test('картка й попередження для тієї ж дати жи�
   assert.equal(rows.length, 2);
 });
 
-test('інші ON CONFLICT-запити працюють (users, settings, topics, keys, lock)', async () => {
+test('інші ON CONFLICT-запити працюють (users, settings, keys, lock)', async () => {
   const { store } = await makeStore();
 
   await store.ensureUser(100, 'uk');
@@ -91,11 +92,6 @@ test('інші ON CONFLICT-запити працюють (users, settings, topic
   const settings = await store.getSettings(100);
   assert.equal(settings.interval_min, 30);
   assert.equal(settings.lead_hours, 6);
-
-  await store.upsertTopic(100, 'forecast', 77, 'Прогноз', 111);
-  await store.upsertTopic(100, 'forecast', 88, 'Прогноз', 222);
-  const topics = await store.getTopics(100);
-  assert.equal(topics.forecast.thread_id, 88, 'тему оновлено');
 
   await store.putSentKey('k1', { chat_id: 100, location_id: 5, kind: 'rain' }, 1000);
   await store.putSentKey('k1', { chat_id: 100, location_id: 5, kind: 'rain' }, 2000);

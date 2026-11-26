@@ -1,11 +1,14 @@
 # PogodaAlert — Telegram-бот попереджень про небезпечну погоду
 
-**[@PogodaAlert_bot](https://t.me/PogodaAlert_bot)** — сучасний бот попереджень
-про погоду на Cloudflare Workers + D1 + Telegram Bot API 10.5.
+**[@PogodaAlert_bot](https://t.me/PogodaAlert_bot)** — Cloudflare Workers + D1 +
+Telegram Bot API 10.5.
 
-Головна ідея: бот **не спамить картками прогнозу**. Він пише тільки тоді,
-коли є небезпечне явище (дощ, сніг, гроза, сильний вітер, жара, мороз) —
-і заздалегідь. Картки прогнозу створюються лише за запитом користувача.
+Головна ідея: це **бот попереджень**, а не прогноз. Він не надсилає картки
+прогнозу на кожен день і не засмічує чат. У чаті є лише:
+
+- **одне** повідомлення-огляд «Небезпечні явища» (редагується на місці), і
+- **попередження** — тільки коли реально щось загрозує (дощ, сніг, гроза,
+  вітер, жара, мороз, туман).
 
 ---
 
@@ -14,10 +17,12 @@
 | Фіча | Деталі |
 |---|---|
 | Попередження | Тільки про небезпечні явища, з дедуплікацією (без повторів) |
-| Nowcast «Виходити зараз?» | `/now` — дощ почнеться за N хв / припиниться о HH:MM, міні-графік 8×15 хв, вердикт `go_now / wait / take_umbrella / stay_home / go` |
+| Один огляд на чат | «Небезпечні явища» — одне повідомлення на 48 год, редагується на місці, а не плодиться |
+| Nowcast «Виходити зараз?» | `/now` — одна відповідь: можна виходити / краще зачекати + час дощу. **Без ASCII-графіків** |
 | Персональний OWM-ключ | Кожен користувач вводить **свій** ключ OpenWeatherMap; поки не ввів — працює Open-Meteo. Чужі квоти не використовуються |
-| Rich Messages | Telegram Bot API 10.5: заголовки, таблиці, `details`, `aside`, `footer`, `tg-button-row`, `tg-map`, `tg-time` |
-| Кольорові кнопки | `InlineKeyboardButton.style` (`primary`, `success`, `danger`) + sidebar/topics через `setMySettings` |
+| Rich Messages | Telegram Bot API 10.5: заголовки, `details`, `footer`, `tg-button-row`, `tg-map` |
+| Кольорові кнопки | `InlineKeyboardButton.style` (`primary`, `success`, `danger`) |
+| Без гілок | Приватний чат — один звичайний потік, `topics` вимкнені |
 | Чернетки | `sendRichMessageDraft` / `sendMessageDraft` (передбачення 30 с) + фінальне надсилання |
 | 22 мови | uk, en, ru, pl, de, fr, es, it, pt, nl, cs, sk, ro, hu, bg, hr, tr, ar, he, zh, ja, ko |
 | Без voice | Голосових повідомлень немає (TTS вимкнено) |
@@ -39,12 +44,11 @@ src/
 ├── telegram.js           # Telegram-клієнт: rich, чернетки, edit, fallback
 ├── rich.js               # Єдина модель контенту + renderRich / renderSimple
 ├── menu.js               # Інлайн-клавіатури з кольоровими кнопками (style)
-├── topics.js             # Розділення по темах (forum topics)
 ├── alerts/
 │   ├── runner.js         # Цикл попереджень (cron: cards=false — тільки alerts!)
 │   ├── soon.js           # Побудова попереджень + дедуплікація + «тиша»
-│   ├── block.js          # Аналіз погодних блоків
-│   └── card.js           # Картка прогнозу (лише за запитом: /forecast, «Оновити»)
+│   ├── overview.js       # Огляд небезпечних явищ (одне повідомлення на чат)
+│   └── block.js          # Синхронізація огляду (редагування на місці, прибирання старих карток)
 ├── forecast/
 │   ├── openmeteo.js      # Open-Meteo (current + hourly + minutely_15)
 │   ├── owm.js            # OpenWeatherMap з персональним ключем
@@ -55,24 +59,27 @@ src/
 ├── ui/screens.js         # Дашборд, налаштування, локації, OWM, nowcast, about, help
 ├── i18n/                 # 22 локалі (index.js + locales/*.js)
 └── util/                 # Дрібні утиліти (час, екранування, нормалізація)
-test/                     # 62 тести: логіка, nowcast, rich, інтеграція, реальний SQL
+test/                     # 67 тестів: логіка, nowcast, rich, інтеграція, реальний SQL
 ```
 
 ## База даних (D1)
 
 `pogoda-alert-db` (`55c77f38-7636-452c-8698-ac32a9dfaabb`, location EEUR).
 
-Таблиці: `users`, `locations`, `settings` (зокрема `owm_key`), `topics`,
-`messages` (дедуплікація), `sent_keys`, `forecast_cache`.
+Таблиці: `users`, `locations`, `settings` (зокрема `owm_key`),
+`messages` (дедуплікація: `kind='overview'` — огляд на чат,
+`kind='alert'` — попередження), `sent_keys`, `forecast_cache`.
+
+Таблиці `topics` більше немає — гілки прибрано.
 
 ## Деплой
 
-### Локально (wrangler)
+### Вручну (wrangler)
 
 ```bash
 npm install
 npx wrangler login
-npx wrangler deploy --config wrangler.rain.toml
+npm run deploy        # = wrangler deploy -c wrangler.rain.toml
 ```
 
 `wrangler.rain.toml`: `main = src/index.js`, D1-біндинг `DB`, cron `*/15`,
@@ -80,23 +87,26 @@ npx wrangler deploy --config wrangler.rain.toml
 
 ### CI (GitHub Actions)
 
-`.github/workflows/deploy-rain-worker.yml` на push у `master`:
+`.github/workflows/ci.yml` — **тільки тести** на push у `master` і на PR:
 
-1. `npm ci` → `npm test` → `npx wrangler deploy --config wrangler.rain.toml`
-2. health-check `GET /health`.
+```yaml
+checkout → setup-node → npm test
+```
 
-Потрібні GitHub Secrets репозиторію:
+Автодеплою в CI немає свідомо:
 
-| Secret | Призначення |
-|---|---|
-| `CF_API_TOKEN` | Cloudflare API-токен (Workers Scripts: Edit, D1: Edit) |
-| `CF_ACCOUNT_ID` | `866eb95aecedf9ff733dd3fa074abe16` |
-| `TELEGRAM_BOT_TOKEN` | Токен бота (тільки для ручної синхронізації секретів) |
-| `WEBHOOK_SECRET` | `secret_token` для webhook |
-| `ADMIN_SECRET` | Захист `/admin/*` |
+- деплой виконується вручну (`npm run deploy`), тому CI не має доступу до
+  Cloudflare-токена й не може «зламати» бот у production;
+- секрети воркера живуть тільки в Cloudflare (`secret_text`), у git їх немає.
 
-Синхронізація секретів воркера — **ручна** (Run workflow → `sync_secrets=true`),
-щоб випадковий деплой не перезаписував ротований токен бота.
+Колишні workflow-файли `deploy-rain-worker.yml` і `deploy-wn3-mini.yml`
+видалені: перший падав через застарілі `actions/*@v4` (Node 20 → 24), другий
+потребував 4 секрети, яких у репозиторії немає (`WN3_BOT_TOKEN`,
+`GOOGLE_WEATHER_API_KEY`, `WN3_D1_DB_ID`, `MY_CHAT_ID`), тож він не міг
+успішно задеплоїтися.
+
+Секрети, які залишилися в GitHub Secrets, більше не використовуються — їх
+можна видалити (`Settings → Secrets and variables → Actions`).
 
 ### Секрети воркера
 
@@ -117,16 +127,35 @@ npx wrangler secret put ADMIN_SECRET     --config wrangler.rain.toml
 node scripts/setup-telegram.mjs
 ```
 
-Скрипт: `setMyCommands` для 22 мов, `setMySettings` (topics + sidebar +
+Скрипт: `setMyCommands` для 22 мов, `setMySettings` (**без topics**,
 `callback_query_mode:auto`), описи бота, `setWebhook` з `secret_token`.
 
-Команди: `/start`, `/forecast`, `/now`, `/alerts`, `/key`, `/locations`,
+Команди: `/start`, `/now`, `/alerts`, `/key`, `/locations`,
 `/settings`, `/pause`, `/help`.
+
+## Прев'ю інтерфейсу
+
+```bash
+node scripts/preview-ui.mjs      # -> preview/ui.html   (мок-дані, усі екрани)
+node scripts/preview-live.mjs    # -> preview/live.html  (РЕАЛЬНІ дані Open-Meteo)
+```
+
+Генерує локальний HTML з екранами (дашборд, огляд, nowcast, попередження,
+налаштування) у Telegram-подібному вигляді — щоб оглянути дизайн без входу
+в Telegram Web. `preview-live.mjs` бере справжній прогноз для локацій
+користувачів, тож показує реальний стан погоди.
+
+## Перевірки
+
+```bash
+node scripts/check-i18n.mjs      # усі ключі є в усіх 22 мовах, набори однакові
+node scripts/verify-telegram.mjs # webhook, команди, назва бота
+```
 
 ## Тести
 
 ```bash
-npm test        # node --test "test/*.test.js" — 62 тести
+npm test        # node --test "test/*.test.js" — 67 тестів
 ```
 
 Покриття: логіка попереджень, nowcast, рендеринг Rich/HTML, відповідність
