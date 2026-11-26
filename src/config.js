@@ -70,8 +70,6 @@ export function buildConfig(env = {}) {
   };
 }
 
-export const TOPIC_KEYS = ['forecast', 'alerts', 'locations', 'settings', 'about'];
-
 export const PHENOMENA = ['rain', 'snow', 'storm', 'wind', 'heat', 'cold'];
 
 export default buildConfig;

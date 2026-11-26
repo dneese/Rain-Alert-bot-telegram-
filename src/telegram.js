@@ -98,7 +98,6 @@ export class Telegram {
   sendMessage(chatId, text, opts = {}) {
     const body = { chat_id: chatId, text, parse_mode: opts.parse_mode || 'HTML' };
     if (opts.reply_markup) body.reply_markup = opts.reply_markup;
-    if (opts.message_thread_id) body.message_thread_id = opts.message_thread_id;
     if (opts.disable_notification) body.disable_notification = true;
     if (opts.disable_web_page_preview) body.disable_web_page_preview = true;
     if (opts.link_preview_options) body.link_preview_options = opts.link_preview_options;
@@ -133,7 +132,6 @@ export class Telegram {
   sendRichMessage(chatId, richMessage, opts = {}) {
     const body = { chat_id: chatId, rich_message: richMessage };
     if (opts.reply_markup) body.reply_markup = opts.reply_markup;
-    if (opts.message_thread_id) body.message_thread_id = opts.message_thread_id;
     if (opts.disable_notification) body.disable_notification = true;
     return this.call('sendRichMessage', body);
   }
@@ -146,7 +144,6 @@ export class Telegram {
       draft_id: draftId || this.nextDraftId(),
       rich_message: richMessage,
     };
-    if (opts.message_thread_id) body.message_thread_id = opts.message_thread_id;
     if (opts.can_stop) body.can_stop = true;
     if (opts.keep_on_stop) body.keep_on_stop = true;
     return this.call('sendRichMessageDraft', body);
@@ -159,7 +156,6 @@ export class Telegram {
       text: text === null || text === undefined ? '' : String(text),
       parse_mode: opts.parse_mode || 'HTML',
     };
-    if (opts.message_thread_id) body.message_thread_id = opts.message_thread_id;
     if (opts.can_stop) body.can_stop = true;
     if (opts.keep_on_stop) body.keep_on_stop = true;
     return this.call('sendMessageDraft', body);

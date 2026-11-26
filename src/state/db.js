@@ -188,22 +188,22 @@ export class Store {
     if (existing) {
       await this.db.prepare(
         `UPDATE messages SET
-           message_id = ?, thread_id = ?, state = ?, content_hash = ?, sent_at = ?, updated_at = ?
+           message_id = ?, state = ?, content_hash = ?, sent_at = ?, updated_at = ?
          WHERE id = ?`,
       ).bind(
-        row.message_id || null, row.thread_id || null, row.state || 'live',
+        row.message_id || null, row.state || 'live',
         row.content_hash || null, row.sent_at || ts, ts, existing.id,
       ).run();
       return existing.id;
     }
 
     const res = await this.db.prepare(
-      `INSERT INTO messages (chat_id, location_id, date_key, kind, marker, message_id, thread_id,
+      `INSERT INTO messages (chat_id, location_id, date_key, kind, marker, message_id,
         state, content_hash, sent_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       row.chat_id, row.location_id, dateKey, kind, marker,
-      row.message_id || null, row.thread_id || null, row.state || 'live',
+      row.message_id || null, row.state || 'live',
       row.content_hash || null, row.sent_at || ts, ts,
     ).run();
     return res && res.meta ? res.meta.last_row_id : null;

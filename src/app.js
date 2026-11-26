@@ -178,7 +178,6 @@ async function handleCommand(env, chatId, command, lang) {
       await handleStart(env, chatId, userLang);
       return true;
     }
-    case 'forecast':
     case 'alerts': {
       const locations = await store.listLocations(chatId);
       if (!locations.length) {
@@ -191,7 +190,8 @@ async function handleCommand(env, chatId, command, lang) {
       // редагується на місці — чат не засмічується).
       await refreshChat(env, chatId);
       return true;
-    }    case 'now': {
+    }
+    case 'now': {
       const locations = await store.listLocations(chatId);
       if (!locations.length) {
         await tg.sendMessage(chatId, t(userLang, 'location_needed'), {

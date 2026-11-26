@@ -51,7 +51,6 @@ CREATE TABLE IF NOT EXISTS messages (
   kind         TEXT    NOT NULL,
   marker       TEXT    NOT NULL DEFAULT '',
   message_id   INTEGER,
-  thread_id    INTEGER,
   state        TEXT    NOT NULL DEFAULT 'live',
   content_hash TEXT,
   sent_at      INTEGER NOT NULL,
