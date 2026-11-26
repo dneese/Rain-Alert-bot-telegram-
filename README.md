@@ -1,123 +1,140 @@
-# weather-bots — Telegram Weather Alert Bots on Cloudflare Workers
+# PogodaAlert — Telegram-бот попереджень про небезпечну погоду
 
-**Сейчас работает бот [@PogodaAlert_bot](https://t.me/PogodaAlert_bot)**
-(оповещения об опасных погодных явлениях: дождь, снег, ветер, жара, грозы).
+**[@PogodaAlert_bot](https://t.me/PogodaAlert_bot)** — сучасний бот попереджень
+про погоду на Cloudflare Workers + D1 + Telegram Bot API 10.5.
 
-В этом репозитории также хранится подготовка второго бота — `@AlertRain_bot`
-(оповещение о дожде), воркер `rain-alert-bot` на Cloudflare Workers:
+Головна ідея: бот **не спамить картками прогнозу**. Він пише тільки тоді,
+коли є небезпечне явище (дощ, сніг, гроза, сильний вітер, жара, мороз) —
+і заздалегідь. Картки прогнозу створюються лише за запитом користувача.
 
-- обрабатывает `fetch` (Telegram webhook) и `scheduled` (крон `*/15 * * * *`),
-- хранит пользователей/настройки/локации/API-ключи в Supabase (REST, anon key),
-- использует Open-Meteo и опциональные API-ключи (WeatherAPI, OpenWeatherMap, Rainbow).
+---
 
-- обрабатывает `fetch` (Telegram webhook) и `scheduled` (крон `*/15 * * * *`),
-- хранит пользователей/настройки/локации/API-ключи в Supabase (REST, anon key),
-- использует Open-Meteo и опциональные API-ключи (WeatherAPI, OpenWeatherMap, Rainbow).
+## Можливості
+
+| Фіча | Деталі |
+|---|---|
+| Попередження | Тільки про небезпечні явища, з дедуплікацією (без повторів) |
+| Nowcast «Виходити зараз?» | `/now` — дощ почнеться за N хв / припиниться о HH:MM, міні-графік 8×15 хв, вердикт `go_now / wait / take_umbrella / stay_home / go` |
+| Персональний OWM-ключ | Кожен користувач вводить **свій** ключ OpenWeatherMap; поки не ввів — працює Open-Meteo. Чужі квоти не використовуються |
+| Rich Messages | Telegram Bot API 10.5: заголовки, таблиці, `details`, `aside`, `footer`, `tg-button-row`, `tg-map`, `tg-time` |
+| Кольорові кнопки | `InlineKeyboardButton.style` (`primary`, `success`, `danger`) + sidebar/topics через `setMySettings` |
+| Чернетки | `sendRichMessageDraft` / `sendMessageDraft` (передбачення 30 с) + фінальне надсилання |
+| 22 мови | uk, en, ru, pl, de, fr, es, it, pt, nl, cs, sk, ro, hu, bg, hr, tr, ar, he, zh, ja, ko |
+| Без voice | Голосових повідомлень немає (TTS вимкнено) |
+
+## Джерела даних
+
+- **Open-Meteo** — без ключа (`forecast_days=3`, `minutely_15`, `past_hours=1`).
+- **OpenWeatherMap** — тільки з персональним ключем користувача (`settings.owm_key`).
+- MET.no — не використовується.
 
 ## Структура
 
 ```
-weather-workers/
-├── src/rain-only.js        # Entry point воркера (export default: fetch + scheduled)
-├── rain/                   # Код rain-бота
-│   ├── rain-bot.js         # handleRequest / runScheduled / handleWebhook
-│   └── lib/
-│       ├── db.js           # Supabase REST адаптер (configureDb(env), headers())
-│       └── i18n.js         # Переводы (uk/en/ru/pl/de/fr)
-├── scripts/
-│   └── deploy-rain-worker.sh  # Деплой через Cloudflare REST API (без wrangler)
-├── wrangler.rain.toml      # Конфиг для wrangler (альтернативный способ)
-├── pogoda/                 # Второй бот (погода) — не деплоится, справочно
-├── worker-src.js           # Старый монолит (rain+pogoda) — справочно
-└── wrangler.toml           # Старый конфиг обоих ботов
+src/
+├── index.js              # Точка входу Worker: fetch (webhook) + scheduled (cron)
+├── app.js                # Обробка апдейтів Telegram (/start, /now, /key, fallback, callback)
+├── config.js             # Конфіг воркера (без глобального OWM_KEY)
+├── commands.js           # setMyCommands для 22 мов, setMySettings, описи бота
+├── telegram.js           # Telegram-клієнт: rich, чернетки, edit, fallback
+├── rich.js               # Єдина модель контенту + renderRich / renderSimple
+├── menu.js               # Інлайн-клавіатури з кольоровими кнопками (style)
+├── topics.js             # Розділення по темах (forum topics)
+├── alerts/
+│   ├── runner.js         # Цикл попереджень (cron: cards=false — тільки alerts!)
+│   ├── soon.js           # Побудова попереджень + дедуплікація + «тиша»
+│   ├── block.js          # Аналіз погодних блоків
+│   └── card.js           # Картка прогнозу (лише за запитом: /forecast, «Оновити»)
+├── forecast/
+│   ├── openmeteo.js      # Open-Meteo (current + hourly + minutely_15)
+│   ├── owm.js            # OpenWeatherMap з персональним ключем
+│   └── nowcast.js        # Nowcast і вердикт «виходити зараз?»
+├── state/
+│   ├── db.js             # D1-репозиторії (користувачі, локації, налаштування, кеш)
+│   └── schema.sql        # Схема D1
+├── ui/screens.js         # Дашборд, налаштування, локації, OWM, nowcast, about, help
+├── i18n/                 # 22 локалі (index.js + locales/*.js)
+└── util/                 # Дрібні утиліти (час, екранування, нормалізація)
+test/                     # 62 тести: логіка, nowcast, rich, інтеграція, реальний SQL
 ```
 
-## Деплой через REST API (работает из Termux/Linux, без wrangler)
+## База даних (D1)
 
-wrangler не работает на Android/Termux (`workerd: Unsupported platform`), поэтому
-используется официальный Cloudflare REST API — curl + multipart upload.
+`pogoda-alert-db` (`55c77f38-7636-452c-8698-ac32a9dfaabb`, location EEUR).
 
-Необходимо:
+Таблиці: `users`, `locations`, `settings` (зокрема `owm_key`), `topics`,
+`messages` (дедуплікація), `sent_keys`, `forecast_cache`.
 
-- Cloudflare аккаунт, API-токен с правами «Workers Edit» (`CF_API_TOKEN`),
-- account id (`CF_ACCOUNT_ID`),
-- Telegram bot token (создать через `@BotFather`) и
-- Supabase проект со схемой бота: таблицы `users`, `user_settings`,
-  `user_api_keys`, `user_locations` (+ publishable/anon key и REST URL).
+## Деплой
 
-### 1. Сборка бандла (esbuild)
+### Локально (wrangler)
 
 ```bash
-npm install          # esbuild (workerd/wrangler не нужны)
-node node_modules/esbuild/bin/esbuild src/rain-only.js \
-  --bundle --format=esm --platform=browser --target=es2022 \
-  --outfile=dist/rain-bot-worker.js --external:node:zlib
+npm install
+npx wrangler login
+npx wrangler deploy --config wrangler.rain.toml
 ```
 
-Итоговый файл — `dist/rain-bot-worker.js` (в `.gitignore`).
+`wrangler.rain.toml`: `main = src/index.js`, D1-біндинг `DB`, cron `*/15`,
+змінна `WEBHOOK_BASE`.
 
-### 2. Деплой
+### CI (GitHub Actions)
+
+`.github/workflows/deploy-rain-worker.yml` на push у `master`:
+
+1. `npm ci` → `npm test` → `npx wrangler deploy --config wrangler.rain.toml`
+2. health-check `GET /health`.
+
+Потрібні GitHub Secrets репозиторію:
+
+| Secret | Призначення |
+|---|---|
+| `CF_API_TOKEN` | Cloudflare API-токен (Workers Scripts: Edit, D1: Edit) |
+| `CF_ACCOUNT_ID` | `866eb95aecedf9ff733dd3fa074abe16` |
+| `TELEGRAM_BOT_TOKEN` | Токен бота (тільки для ручної синхронізації секретів) |
+| `WEBHOOK_SECRET` | `secret_token` для webhook |
+| `ADMIN_SECRET` | Захист `/admin/*` |
+
+Синхронізація секретів воркера — **ручна** (Run workflow → `sync_secrets=true`),
+щоб випадковий деплой не перезаписував ротований токен бота.
+
+### Секрети воркера
+
+Тільки `secret_text` (у Cloudflare, не в git):
 
 ```bash
-cd weather-workers
-CF_API_TOKEN="<token>"
-CF_ACCOUNT_ID="<account_id>"
-TELEGRAM_BOT_TOKEN="<bot token>"
-
-bash scripts/deploy-rain-worker.sh
+npx wrangler secret put TELEGRAM_BOT_TOKEN --config wrangler.rain.toml
+npx wrangler secret put WEBHOOK_SECRET   --config wrangler.rain.toml
+npx wrangler secret put ADMIN_SECRET     --config wrangler.rain.toml
 ```
 
-Скрипт выполняет три шага через API:
+Глобального `OWM_KEY` **немає**: ключ OpenWeatherMap — персональний, зберігається
+у `settings.owm_key` для кожного користувача.
 
-1. `PUT /accounts/{id}/workers/scripts/rain-alert-bot` — загрузка модуля
-(`main_module` + биндинги: `TELEGRAM_BOT_TOKEN` (secret),
-    `SUPABASE_SERVICE_ROLE` (secret), `SUPABASE_URL`,
-    пустые `WEATHERAPI_KEY`/`OWM_KEY`/`RAINBOW_KEY`).
-2. `PUT .../schedules` c телом `[{"cron":"*/15 * * * *"}]` — крон.
-3. `POST .../subdomain` с телом `{"enabled":true}` — включение `*.workers.dev`.
-
-> Важно: воркер должен экспортировать `export default { fetch, scheduled }`.
-> Именованные экспорты (`export { fetch }`) привязывают маршрут workers.dev
-> некорректно — сайт покажет «There is nothing here yet». Entry point уже в
-> нужной форме.
-
-Переменные воркера тоже можно задать вручную: `CF_WORKER_NAME`,
-`SUPABASE_URL`. Секретный `SUPABASE_SERVICE_ROLE` задаётся env-переменной
-при запуске скрипта (не коммитится).
-
-### 3. Настройка webhook Telegram
+## Налаштування Telegram
 
 ```bash
-curl "https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://rain-alert-bot.<subdomain>.workers.dev/webhook"
+node scripts/setup-telegram.mjs
 ```
 
-Публичный URL: `https://rain-alert-bot.<account-subdomain>.workers.dev`
-(account-subdomain берётся из `GET /accounts/{id}/workers/subdomain`).
+Скрипт: `setMyCommands` для 22 мов, `setMySettings` (topics + sidebar +
+`callback_query_mode:auto`), описи бота, `setWebhook` з `secret_token`.
 
-Проверка: `GET https://.../health` → `{"status":"ok",...}`,
-`getWebhookInfo` → `pending_update_count: 0`, без `last_error_message`.
+Команди: `/start`, `/forecast`, `/now`, `/alerts`, `/key`, `/locations`,
+`/settings`, `/pause`, `/help`.
 
-## Альтернативный способ: wrangler (на ПК с обычной ОС)
+## Тести
 
 ```bash
-npm install -D wrangler
-wrangler login
-wrangler secret put TELEGRAM_BOT_TOKEN
-wrangler deploy -c wrangler.rain.toml
+npm test        # node --test "test/*.test.js" — 62 тести
 ```
 
-`wrangler.rain.toml` уже содержит `name`, `main`, crons, `nodejs_compat` и
-variables; `TELEGRAM_BOT_TOKEN` — только через `secret put`.
+Покриття: логіка попереджень, nowcast, рендеринг Rich/HTML, відповідність
+HTML дозволеним тегам Telegram, інтеграція обробки апдейтів, реальний SQL
+через `node:sqlite`.
 
-## Ограничения бесплатного тарифа
+## Обмеження безкоштовного тарифу
 
-- 100 000 запросов/день,
-- 10ms CPU-время на вызов (достаточно),
-- 5 cron-триггеров (используется 1).
+- 100 000 запитів/день, 10 ms CPU на виклик, 5 cron-триггерів (використовується 1).
 
-## Как вернуть секреты безопасно
-
-`TELEGRAM_BOT_TOKEN` хранится в Cloudflare как `secret_text` биндинг — он
-зашивается платформой и не попадает в git. В репозиторий не коммитить API
-токены, ключи Supabase `sb_secret_*` и токены ботов. При публикации
-форка/копии задавайте собственные значения через env при запуске скрипта.
+> Не комітити токени ботів, Cloudflare API-токени та ключі OpenWeatherMap.

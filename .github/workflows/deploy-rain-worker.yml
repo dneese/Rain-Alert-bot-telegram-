@@ -6,10 +6,20 @@ on:
     paths:
       - 'src/**'
       - 'test/**'
-      - 'scripts/**'
+      - 'wrangler.rain.toml'
       - 'package.json'
       - 'package-lock.json'
+      - '.github/workflows/deploy-rain-worker.yml'
   workflow_dispatch:
+    inputs:
+      sync_secrets:
+        description: 'Синхронізувати секрети воркера з GitHub Secrets'
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-rain-worker
+  cancel-in-progress: true
 
 jobs:
   deploy:
@@ -30,15 +40,42 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Build bundle
-        run: npx esbuild src/index.js --bundle --platform=browser --format=esm --target=es2022 --outfile=dist/rain-bot-worker.js
-
+      # Код воркера. Секрети воркера (secret_text) не перезаписуються
+      # деплоєм — вони живуть у Cloudflare і зберігаються між релізами.
       - name: Deploy to Cloudflare
         env:
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: npx wrangler deploy --config wrangler.rain.toml
+
+      # Опціональна синхронізація секретів (потрібна лише при ротації).
+      # Працює лише вручну: Run workflow -> sync_secrets=true.
+      - name: Sync worker secrets
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_secrets == true && secrets.TELEGRAM_BOT_TOKEN != '' }}
+        env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
           ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
-          WEBHOOK_BASE: ${{ vars.WEBHOOK_BASE }}
-        run: bash scripts/deploy-rain-worker.sh
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const out = {};
+            if (process.env.TELEGRAM_BOT_TOKEN) out.TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+            if (process.env.WEBHOOK_SECRET) out.WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
+            if (process.env.ADMIN_SECRET) out.ADMIN_SECRET = process.env.ADMIN_SECRET;
+            fs.writeFileSync(".secrets.sync.json", JSON.stringify(out));
+          '
+          npx wrangler secret bulk --config wrangler.rain.toml .secrets.sync.json
+          rm -f .secrets.sync.json
+
+      - name: Health check
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsS "https://rain-alert-bot.kikikiska.workers.dev/health"; then
+              echo ""
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Worker health check failed" >&2
+          exit 1

@@ -6,7 +6,7 @@
   "scripts": {
     "build": "esbuild src/index.js --bundle --format=esm --platform=browser --target=es2022 --outfile=dist/worker.js",
     "build:rain": "esbuild src/index.js --bundle --format=esm --platform=browser --target=es2022 --outfile=dist/rain-bot-worker.js",
-    "deploy": "bash scripts/deploy-rain-worker.sh",
+    "deploy": "wrangler deploy -c wrangler.rain.toml",
     "dev": "wrangler dev -c wrangler.rain.toml",
     "test": "node --test \"test/*.test.js\""
   },
