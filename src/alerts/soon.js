@@ -1,0 +1,281 @@
+// Попередження «заздалегідь»: дощ/сніг/гроза та інші небезпечні явища.
+// Дедуплікація (як в Apps Script):
+//   - ключ вікна: soon|<chat>|<loc>|<date>|<startHour>|<kind>
+//   - кандидат: спершу бачимо явище, наступного запуску (через ~10 хв)
+//     підтверджуємо — так ми не реагуємо на короткочасний шум прогнозу;
+//   - lastwin: якщо нове вікно — це зсув попереднього, не нагадуємо двічі.
+
+import { t } from '../i18n/index.js';
+import { esc, bold } from '../util/html.js';
+import { h, p, ul, table, aside, footer, renderRich } from '../rich.js';
+import { formatDate, rangeLabel, localParts } from '../util/time.js';
+import { SEV_ICON } from '../ui/screens.js';
+
+const KIND_PRIORITY = { storm: 3, snow: 2, rain: 1 };
+
+function inQuietHours(settings, hour) {
+  const start = settings.quiet_start;
+  const end = settings.quiet_end;
+  if (start === null || start === undefined || end === null || end === undefined) return false;
+  if (start === end) return false;
+  if (start < end) return hour >= start && hour < end;
+  return hour >= start || hour < end;
+}
+
+// Значення показника для вікна (максимум опадів / поривів / температури).
+export function windowMetric(analysis, win) {
+  const day = analysis.days.find((d) => d.dateKey === win.dateKey);
+  if (!day) return null;
+  let maxPrecip = 0;
+  let maxProb = null;
+  let maxGust = null;
+  let maxTemp = null;
+  let minTemp = null;
+  let minVisibility = null;
+  for (let h = win.startHour; h <= win.endHour && h < 24; h += 1) {
+    const d = day.hours[h];
+    if (!d) continue;
+    if (d.precipMm > maxPrecip) maxPrecip = d.precipMm;
+    if (d.precipProb !== null && (maxProb === null || d.precipProb > maxProb)) maxProb = d.precipProb;
+    if (d.gustKmh !== null && (maxGust === null || d.gustKmh > maxGust)) maxGust = d.gustKmh;
+    if (d.apparentC !== null) {
+      if (maxTemp === null || d.apparentC > maxTemp) maxTemp = d.apparentC;
+      if (minTemp === null || d.apparentC < minTemp) minTemp = d.apparentC;
+    }
+    if (d.visibility !== null && (minVisibility === null || d.visibility < minVisibility)) minVisibility = d.visibility;
+  }
+  return { maxPrecip, maxProb, maxGust, maxTemp, minTemp, minVisibility };
+}
+
+// Ближнє вікно з опадами/грозою (в межах leadHours).
+export function findSoonWindow(analysis, leadHours) {
+  const candidates = [];
+  for (const win of analysis.windows) {
+    if (!['rain', 'snow', 'storm'].includes(win.type)) continue;
+    const hoursUntil = win.absStart - analysis.nowAbs;
+    if (hoursUntil < 1 || hoursUntil > leadHours) continue;
+    candidates.push({ ...win, kind: win.type, hoursUntil });
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => (
+    a.absStart - b.absStart
+    || (KIND_PRIORITY[b.kind] || 0) - (KIND_PRIORITY[a.kind] || 0)
+    || b.severity - a.severity
+  ));
+  return candidates[0];
+}
+
+// Небезпечні явища (вітер/жара/холод/гроза) на найближчі 24 год.
+export function findDangerWindows(analysis, horizonHours = 24) {
+  const out = [];
+  for (const win of analysis.windows) {
+    if (!['wind', 'heat', 'cold', 'storm'].includes(win.type)) continue;
+    if (win.severity < 2) continue;
+    const hoursUntil = win.absStart - analysis.nowAbs;
+    if (hoursUntil < 0 || hoursUntil > horizonHours) continue;
+    out.push({ ...win, kind: win.type, hoursUntil });
+  }
+  out.sort((a, b) => (a.absStart - b.absStart) || (b.severity - a.severity));
+  return out;
+}
+
+function titleFor(kind, lang) {
+  if (kind === 'storm') return t(lang, 'soon_storm_title');
+  if (kind === 'snow') return t(lang, 'soon_snow_title');
+  if (kind === 'wind') return t(lang, 'soon_wind_title');
+  if (kind === 'heat') return t(lang, 'soon_heat_title');
+  if (kind === 'cold') return t(lang, 'soon_cold_title');
+  return t(lang, 'soon_rain_title');
+}
+
+function adviceFor(kind, lang) {
+  if (kind === 'storm') return t(lang, 'advice_storm');
+  if (kind === 'snow') return t(lang, 'advice_snow');
+  if (kind === 'wind') return t(lang, 'advice_wind');
+  if (kind === 'heat') return t(lang, 'advice_heat');
+  if (kind === 'cold') return t(lang, 'advice_cold');
+  return t(lang, 'advice_rain');
+}
+
+function severityText(severity, lang) {
+  if (severity >= 3) return t(lang, 'severity_3');
+  if (severity === 2) return t(lang, 'severity_2');
+  return t(lang, 'severity_1');
+}
+
+export function buildAlertModel(opts) {
+  const { kind, win, place, lang, severity, metric } = opts;
+  const dateText = formatDate(win.dateKey, lang);
+  const range = rangeLabel(win.startHour, Math.min(win.endHour + 1, 24));
+
+  const details = [];
+  if (metric) {
+    if ((kind === 'rain' || kind === 'snow' || kind === 'storm') && metric.maxPrecip > 0) {
+      details.push(`${metric.maxPrecip.toFixed(1)} ${t(lang, 'unit_mm')}`);
+    }
+    if (kind === 'wind' && metric.maxGust !== null) {
+      details.push(`${Math.round(metric.maxGust)} ${t(lang, 'unit_kmh')}`);
+    }
+    if (kind === 'heat' && metric.maxTemp !== null) {
+      details.push(`+${Math.round(metric.maxTemp)}°C`);
+    }
+    if (kind === 'cold' && metric.minTemp !== null) {
+      details.push(`${Math.round(metric.minTemp)}°C`);
+    }
+  }
+  if (metric && metric.maxProb !== null && metric.maxProb > 0) {
+    details.push(`${t(lang, 'prob')} ${Math.round(metric.maxProb)}%`);
+  }
+
+  const advice = adviceFor(kind, lang)
+    .split(/,\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const blocks = [];
+  blocks.push(h(2, `${SEV_ICON[severity] || '🟡'} ${titleFor(kind, lang)}`));
+  blocks.push(table(['📍', '🕒', '📌'], [[
+    `<b>${esc(place)}</b>`,
+    `${esc(dateText)} · ${esc(range)}`,
+    details.length ? esc(details.join(' · ')) : '—',
+  ]], { align: ['left', 'left', 'left'] }));
+  blocks.push(aside(`<b>${esc(severityText(severity, lang))}</b>`));
+  if (advice.length) blocks.push(ul(advice.map((a) => esc(a))));
+  return blocks;
+}
+
+// Текстова версія (legacy/fallback і тести).
+export function buildAlertText(opts) {
+  const model = buildAlertModel(opts);
+  const text = renderRich(model);
+  return text;
+}
+
+// Надсилає попередження з антимиготінням і дедуплікацією.
+export async function maybeSendAlert(opts) {
+  const {
+    tg, store, cfg, chatId, lang, locationId, kind, win, severity,
+    metric, place, threadId, now = Date.now(),
+  } = opts;
+
+  const key = `soon|${chatId}|${locationId}|${win.dateKey}|${win.startHour}|${kind}`;
+  const candidateKey = `cand|${locationId}|${win.dateKey}|${win.startHour}|${kind}`;
+  const lastWinKey = `lastwin|${chatId}|${locationId}|${win.dateKey}|${kind}`;
+
+  const already = await store.getSentKey(key);
+  if (already) {
+    await store.deleteCandidate(candidateKey);
+    return { sent: false, reason: 'duplicate' };
+  }
+
+  // Кандидат: перший раз лише запам'ятовуємо, другий — надсилаємо.
+  const candidate = await store.getCandidate(candidateKey);
+  if (!candidate) {
+    await store.putCandidate(candidateKey, 3 * 60 * 60 * 1000, now);
+    return { sent: false, reason: 'candidate' };
+  }
+  if (now - candidate.created_at < cfg.alerts.candidateDelayMs) {
+    return { sent: false, reason: 'candidate_wait' };
+  }
+
+  // Не нагадуємо двічі про те саме вікно, якщо прогноз merely зрушив час.
+  const lastWin = await store.getSentKey(lastWinKey);
+  if (lastWin && lastWin.window_start) {
+    const [ls, le] = String(lastWin.window_start).split('-').map(Number);
+    if (!Number.isNaN(ls) && !Number.isNaN(le) && win.startHour >= ls && win.startHour <= le) {
+      await store.deleteCandidate(candidateKey);
+      return { sent: false, reason: 'same_window' };
+    }
+  }
+
+  const model = buildAlertModel({ kind, win, place, lang, severity, metric });
+  try {
+    await tg.sendModel(chatId, model, {
+      message_thread_id: threadId || undefined,
+      disable_notification: severity < 3,
+    });
+  } catch (err) {
+    console.warn(`[alerts] не вдалося надіслати попередження chat=${chatId}: ${err.description || err.message}`);
+    return { sent: false, reason: 'send_failed' };
+  }
+
+  await store.putSentKey(key, {
+    chat_id: chatId,
+    location_id: locationId,
+    kind,
+    window_start: `${win.startHour}-${win.endHour}`,
+    ttlMs: 48 * 60 * 60 * 1000,
+  }, now);
+  await store.putSentKey(lastWinKey, {
+    chat_id: chatId,
+    location_id: locationId,
+    kind,
+    window_start: `${win.startHour}-${win.endHour}`,
+    ttlMs: 36 * 60 * 60 * 1000,
+  }, now);
+  await store.deleteCandidate(candidateKey);
+
+  return { sent: true, key };
+}
+
+// Основний прохід по локації: «наближається» + небезпечні явища.
+export async function processLocationAlerts(opts) {
+  const {
+    tg, store, cfg, location, subscribers, analysis, now = Date.now(),
+  } = opts;
+
+  const results = [];
+  const localHour = localParts(now, analysis.utcOffsetSec).hour;
+
+  for (const sub of subscribers) {
+    const settings = sub.settings;
+    const lead = settings.lead_hours || cfg.alerts.defaultLeadHours;
+    if (inQuietHours(settings, localHour)) {
+      results.push({ chatId: sub.chatId, sent: false, reason: 'quiet' });
+      continue;
+    }
+
+    const soon = findSoonWindow(analysis, lead);
+    if (soon) {
+      const metric = windowMetric(analysis, soon);
+      const res = await maybeSendAlert({
+        tg, store, cfg,
+        chatId: sub.chatId,
+        lang: sub.lang,
+        locationId: location.id,
+        kind: soon.kind,
+        win: soon,
+        severity: soon.severity,
+        metric,
+        place: location.name || `${location.lat.toFixed(2)}, ${location.lon.toFixed(2)}`,
+        threadId: sub.alertThreadId,
+        now,
+      });
+      results.push({ chatId: sub.chatId, kind: soon.kind, ...res });
+    }
+
+    for (const danger of findDangerWindows(analysis, 24)) {
+      // Гроза вже покривається «наближається»-вікном — не дублюємо.
+      if (danger.kind === 'storm' && soon && soon.kind === 'storm') continue;
+      const metric = windowMetric(analysis, danger);
+      const res = await maybeSendAlert({
+        tg, store, cfg,
+        chatId: sub.chatId,
+        lang: sub.lang,
+        locationId: location.id,
+        kind: danger.kind,
+        win: danger,
+        severity: danger.severity,
+        metric,
+        place: location.name || `${location.lat.toFixed(2)}, ${location.lon.toFixed(2)}`,
+        threadId: sub.alertThreadId,
+        now,
+      });
+      results.push({ chatId: sub.chatId, kind: danger.kind, ...res });
+    }
+  }
+
+  return results;
+}
+
+export { inQuietHours, esc };

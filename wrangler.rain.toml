@@ -1,16 +1,24 @@
 name = "rain-alert-bot"
-main = "src/rain-only.js"
-compatibility_flags = ["nodejs_compat"]
+main = "src/index.js"
+compatibility_date = "2026-01-01"
 
 [triggers]
 crons = ["*/15 * * * *"]
 
-[vars]
-  SUPABASE_URL = "https://ljavyrmgcepwximavjyz.supabase.co"
-  WEATHERAPI_KEY = ""
-  OWM_KEY = ""
-  RAINBOW_KEY = ""
+# D1 — єдине джерело стану (користувачі, локації, налаштування, теми,
+# повідомлення, дедуплікація, кеш прогнозу).
+[[d1_databases]]
+binding = "DB"
+database_name = "pogoda-alert-db"
+database_id = "55c77f38-7636-452c-8698-ac32a9dfaabb"
 
-# Secrets (set via: wrangler secret put TELEGRAM_BOT_TOKEN, wrangler secret put SUPABASE_SERVICE_ROLE)
-# TELEGRAM_BOT_TOKEN — rain bot token
-# SUPABASE_SERVICE_ROLE — Supabase service role key (never commit it)
+[vars]
+WEBHOOK_BASE = "https://rain-alert-bot.kikikiska.workers.dev"
+
+# Secrets (НІКОЛИ не в [vars], лише secret_text):
+#   TELEGRAM_BOT_TOKEN — токен бота (@PogodaAlert_bot)
+#   WEBHOOK_SECRET     — secret_token для setWebhook
+#   ADMIN_SECRET       — доступ до /admin/*
+#
+# Глобального OWM_KEY немає: ключ OpenWeatherMap — персональний,
+# зберігається у settings.owm_key для кожного користувача.

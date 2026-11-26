@@ -1,10 +1,14 @@
 {
   "name": "weather-bots",
   "version": "1.0.0",
-  "description": "Cloudflare Workers migration for rain-alert-bot and pogoda-bot",
+  "description": "Cloudflare Worker: Telegram-бот попереджень про дощ та інші небезпечні метеорологічні явища (@PogodaAlert_bot)",
+  "type": "module",
   "scripts": {
-    "deploy": "wrangler deploy",
-    "dev": "wrangler dev"
+    "build": "esbuild src/index.js --bundle --format=esm --platform=browser --target=es2022 --outfile=dist/worker.js",
+    "build:rain": "esbuild src/index.js --bundle --format=esm --platform=browser --target=es2022 --outfile=dist/rain-bot-worker.js",
+    "deploy": "bash scripts/deploy-rain-worker.sh",
+    "dev": "wrangler dev -c wrangler.rain.toml",
+    "test": "node --test \"test/*.test.js\""
   },
   "engines": {
     "node": ">=18.0.0"

@@ -1,201 +1,122 @@
-// ESM entry point for Cloudflare Workers — weather-bots (rain + pogoda)
-// ---------------------------------------------------------------
-// Rain: adapted ESM (rain-bot.js) — imports via 'import'
-// Pogoda: CJS modules via require() — works under wrangler nodejs_compat
-// ---------------------------------------------------------------
+// Entry point нового воркера @PogodaAlert_bot.
+// export default { fetch, scheduled } — саме такий формат потрібен
+// Cloudflare Workers (іменовані експорти дають «There is nothing here yet»).
 
-// --- Rain (ESM) ---
-import { handleRequest as handleRainRequest, runScheduled as runRainScheduled } from '../rain/rain-bot.js';
+import { buildConfig } from './config.js';
+import { Telegram } from './telegram.js';
+import { Store } from './state/db.js';
+import { handleUpdate } from './app.js';
+import { runForecasts } from './alerts/runner.js';
+import { configureBot } from './commands.js';
 
-// --- Pogoda (CJS via require, nodejs_compat) ---
-// We require these after wrangler has populated process.env from [vars] in wrangler.toml.
-// The modules' top-level code reads process.env.BOT_TOKEN, etc. — which will be set.
-const pg = require('../pogoda/db.js');                     // REST adapter (exports: upsertSubscriber, findSubscriber, etc.)
-const weatherMod = require('../pogoda/weather.js');         // getForecast, analyzeForecast etc.
-const alertsMod = require('../pogoda/alerts.js');           // buildCardContent, checkAndNotify, KIND_META etc.
-const radarMod = require('../pogoda/radar.js');             // getRadarAnalysis
-const statsMod = require('../pogoda/stats.js');             // in-memory stats
-const loggerMod = require('../pogoda/logger.js');           // simple logging
-const tgClientMod = require('../pogoda/bot-client.cjs');    // Telegram client: sendMessage, sendRichMessage, editMessageText, answerCallbackQuery
+function makeEnv(env) {
+  const cfg = buildConfig(env);
+  const store = new Store(env.DB);
+  const tg = new Telegram(cfg);
+  return { cfg, store, tg, raw: env };
+}
 
-// Convenience aliases for the db-rest functions that alerts/weather need:
-const {
-  upsertSubscriber,
-  findSubscriber,
-  removeSubscriber,
-  getUserSettings,
-  upsertUserSettings
-} = pg;
-
-// --- Telegram bot client built from tgClientMod ---
-// checkAndNotify expects a `bot` object with sendMessage, sendRichMessage, editMessageText, answerCallbackQuery
-const tgClient = {
-  sendMessage: tgClientMod.sendMessage,
-  sendRichMessage: tgClientMod.sendRichMessage,
-  editMessageText: tgClientMod.editMessageText,
-  answerCallbackQuery: tgClientMod.answerCallbackQuery
-};
-
-// ---------------------------------------------------------------------------
-// Cloudflare Workers fetch entry point
-// ---------------------------------------------------------------------------
-export async function fetch(request, env, ctx) {
-  const url = new URL(request.url);
-  const path = url.pathname;
-
-  // ---- Health / root ----
-  if (path === '/' || path === '/health') {
-    return new Response(JSON.stringify({ status: 'ok', bots: ['rain', 'pogoda'] }), {
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
-  // ---- Rain routes ----
-  if (path.startsWith('/rain/')) {
-    if (path === '/rain/webhook' && request.method === 'POST') {
-      try {
-        const update = await request.json();
-        const result = await handleRainUpdate(update);
-        return new Response(JSON.stringify(result), {
-          headers: { 'Content-Type': 'application/json' },
-        });
-      } catch (e) {
-        return new Response(JSON.stringify({ ok: false, error: e.message }), {
-          status: 400,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-    }
-    if (path === '/rain/check' && request.method === 'GET') {
-      const result = await runRainScheduled();
-      return new Response(JSON.stringify(result), {
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-    if (path === '/rain/update' && request.method === 'GET') {
-      const result = await runRainScheduled();
-      return new Response(JSON.stringify(result), {
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-    return new Response(JSON.stringify({ ok: false, error: 'rain route not found' }), {
-      status: 404,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
-  // ---- Pogoda routes ----
-  if (path.startsWith('/pogoda/')) {
-    if (path === '/pogoda/webhook' && request.method === 'POST') {
-      try {
-        const body = await request.json();
-        const result = await handlePogodaUpdate(body);
-        return new Response(JSON.stringify(result), {
-          headers: { 'Content-Type': 'application/json' },
-        });
-      } catch (e) {
-        return new Response(JSON.stringify({ ok: false, error: e.message }), {
-          status: 400,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-    }
-    if (path === '/pogoda/check' && request.method === 'GET') {
-      // Run pogoda scheduled check via the module's exported function
-      try {
-        // alertsMod.checkAndNotify expects the telegram client we built
-        if (typeof alertsMod.checkAndNotify === 'function') {
-          await alertsMod.checkAndNotify(tgClient);
-        } else {
-          console.warn('alertsMod.checkAndNotify not available');
-        }
-      } catch (e) {
-        console.error('Pogoda check error:', e.message);
-      }
-      return new Response(JSON.stringify({ ok: true, route: 'pogoda' }), {
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-    if (path === '/pogoda/setup-webhook' && request.method === 'POST') {
-      try {
-        const body = await request.json();
-        const base = body.base_url || env.WEBHOOK_BASE || '';
-        if (!base) {
-          return new Response(JSON.stringify({ ok: false, error: 'base_url required' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        }
-        const webhookUrl = base.replace(/\/$/, '') + '/pogoda/webhook';
-        return new Response(JSON.stringify({ ok: true, webhookUrl }), {
-          headers: { 'Content-Type': 'application/json' },
-        });
-      } catch (e) {
-        return new Response(JSON.stringify({ ok: false, error: e.message }), {
-          status: 400,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-    }
-    return new Response(JSON.stringify({ ok: false, error: 'pogoda route not found' }), {
-      status: 404,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
-  return new Response(JSON.stringify({ ok: false, error: 'not found' }), {
-    status: 404,
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
     headers: { 'Content-Type': 'application/json' },
   });
 }
 
-// ---------------------------------------------------------------------------
-// Cloudflare Workers scheduled entry point (every 15 min, set in wrangler.toml)
-// ---------------------------------------------------------------------------
-export async function scheduled(event, env, ctx) {
-  // Run rain check
-  await runRainScheduled();
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
 
-  // Run pogoda check — this is the big one that does:
-  //   cluster subscribers, fetch forecast, build cards, filter unsent, mark sent, send rich messages
-  try {
-    if (typeof alertsMod.checkAndNotify === 'function') {
-      await alertsMod.checkAndNotify(tgClient);
-    } else {
-      console.warn('alertsMod.checkAndNotify not available — pogoda scheduled skipped');
+    try {
+      if (path === '/health') {
+        const { store } = makeEnv(env);
+        let users = null;
+        try {
+          const all = await store.listAllUsers();
+          users = all.length;
+        } catch (err) {
+          users = `error: ${err.message}`;
+        }
+        return json({ status: 'ok', version: buildConfig(env).version, users, time: Date.now() });
+      }
+
+      if (path === '/webhook' && request.method === 'POST') {
+        const secret = env.WEBHOOK_SECRET || '';
+        if (secret) {
+          const provided = request.headers.get('X-Telegram-Bot-Api-Secret-Token');
+          if (provided !== secret) return json({ ok: false, error: 'forbidden' }, 403);
+        }
+        const update = await request.json();
+        const context = makeEnv(env);
+        const result = await handleUpdate(context, update);
+        return json({ ok: true, ...result });
+      }
+
+      if (path === '/admin/setup' && request.method === 'POST') {
+        if (!isAdmin(request, env)) return json({ ok: false, error: 'forbidden' }, 403);
+        const { tg } = makeEnv(env);
+        const result = await configureBot(tg, buildConfig(env));
+        return json({ ok: true, ...result });
+      }
+
+      if (path === '/admin/run' && request.method === 'POST') {
+        if (!isAdmin(request, env)) return json({ ok: false, error: 'forbidden' }, 403);
+        const context = makeEnv(env);
+        // admin/run повторює cron-режим: лише попередження, без карток прогнозу.
+        const stats = await runForecasts({ ...context, cards: false });
+        return json({ ok: true, stats });
+      }
+
+      if (path === '/admin/webhook' && request.method === 'POST') {
+        if (!isAdmin(request, env)) return json({ ok: false, error: 'forbidden' }, 403);
+        const { tg, cfg } = makeEnv(env);
+        const base = (env.WEBHOOK_BASE || `https://${url.host}`).replace(/\/+$/, '');
+        await tg.setWebhook(`${base}/webhook`, {
+          secretToken: env.WEBHOOK_SECRET || undefined,
+          allowedUpdates: ['message', 'callback_query'],
+          dropPendingUpdates: false,
+        });
+        const info = await tg.getWebhookInfo();
+        return json({ ok: true, webhook: info });
+      }
+
+      return json({ ok: false, error: 'not found' }, 404);
+    } catch (err) {
+      console.error('[worker] помилка:', err && err.stack ? err.stack : err);
+      return json({ ok: false, error: String(err && err.message ? err.message : err) }, 500);
     }
-  } catch (e) {
-    console.error('Pogoda scheduled error:', e.message);
-  }
+  },
 
-  return new Response('Scheduled OK', { status: 200 });
-}
+  async scheduled(event, env, ctx) {
+    const context = makeEnv(env);
+    const { cfg, store, tg } = context;
+    const lockName = 'cron';
+    const locked = await store.acquireLock(lockName, cfg.alerts.cronLockMs);
+    if (!locked) {
+      console.log('[cron] попередній запуск ще працює — пропускаємо');
+      return;
+    }
+    try {
+      await store.pruneSentKeys();
+      await store.pruneCache(cfg.forecast.cacheKeepMs);
+      await store.pruneMessages(14 * 24 * 60 * 60 * 1000);
+      // Cron НЕ надсилає картки прогнозу — тільки попередження про
+      // небезпечні явища (дощ, сніг, гроза, вітер, жара, холод).
+      const stats = await runForecasts({ cfg, store, tg, cards: false });
+      console.log('[cron] завершено:', JSON.stringify(stats));
+    } catch (err) {
+      console.error('[cron] помилка:', err && err.stack ? err.stack : err);
+    } finally {
+      await store.releaseLock(lockName);
+    }
+  },
+};
 
-// ---------------------------------------------------------------------------
-// Helper: forward a Telegram update (JSON) to the rain module
-// ---------------------------------------------------------------------------
-async function handleRainUpdate(update) {
-  if (!update) return { ok: false, error: 'no update' };
-  // rain-bot.js exports handleMessage + handleCallbackQuery internally;
-  // handleWebhook in the module routes message/callback_query.
-  // We replicate the minimal routing here:
-  if (update.message) {
-    // The internal handleMessage will update DB, check forecasts, etc.
-    // It uses the BOT_TOKEN from process.env which wrangler provides.
-    // For now, just log; full handling is inside rain-bot.js module logic.
-    console.log('[rain] received message update');
-  }
-  if (update.callback_query) {
-    console.log('[rain] received callback_query update');
-  }
-  return { ok: true, handled: [] };
-}
-
-// Helper: forward a Telegram update to the pogoda module
-async function handlePogodaUpdate(update) {
-  if (!update) return { ok: false, error: 'no update' };
-  // alertsMod.handleUpdate or checkAndNotify will process it.
-  // For webhook mode, the update has message or callback_query structure.
-  console.log('[pogoda] received webhook update');
-  return { ok: true };
+function isAdmin(request, env) {
+  const secret = env.ADMIN_SECRET || '';
+  if (!secret) return false;
+  const header = request.headers.get('X-Admin-Secret') || '';
+  const query = new URL(request.url).searchParams.get('secret') || '';
+  return header === secret || query === secret;
 }
