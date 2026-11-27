@@ -68,13 +68,16 @@ async function fetchJson(url, timeoutMs) {
 // Завантаження прогнозу для списку координат.
 // Повертає масив { lat, lon, data, fetchedAt, stale } — stale=true, якщо
 // показуємо кеш (Open-Meteo недоступний).
-export async function loadForecasts(store, cfg, coords) {
+// opts.ttlMs — перекриває стандартний TTL кешу (для ручного запиту:
+// «дані не новіші за N хв — оновити»).
+export async function loadForecasts(store, cfg, coords, opts = {}) {
   const results = [];
   const pending = [];
+  const ttlMs = Number.isFinite(opts.ttlMs) ? opts.ttlMs : cfg.forecast.cacheTtlMs;
 
   for (const coord of coords) {
     const cached = await store.getCachedForecast(cacheKeyFor(coord.lat, coord.lon));
-    const fresh = cached && Date.now() - cached.fetchedAt < cfg.forecast.cacheTtlMs;
+    const fresh = cached && Date.now() - cached.fetchedAt < ttlMs;
     if (fresh) {
       results.push({ ...coord, data: cached.payload, fetchedAt: cached.fetchedAt, stale: false, cached: true });
     } else {

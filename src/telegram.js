@@ -184,12 +184,32 @@ export class Telegram {
       } catch (err) {
         const code = err && err.errorCode;
         if (code !== 400 && code !== 404 && code !== 405) throw err;
+        // 400 — Telegram відхилив клавіатуру або формат. Пробуємо ще раз
+        // без клавіатури: краще повідомлення без кнопок, ніж помилка в чаті.
+        if (code === 400 && opts.reply_markup) {
+          try {
+            return await this.sendRichMessage(chatId, { html: richHtml }, { ...opts, reply_markup: undefined });
+          } catch {
+            // йдемо у звичайне повідомлення
+          }
+        }
       }
     }
-    return this.sendMessage(chatId, renderSimple(model) || '…', {
-      ...opts,
-      parse_mode: 'HTML',
-    });
+    try {
+      return await this.sendMessage(chatId, renderSimple(model) || '…', {
+        ...opts,
+        parse_mode: 'HTML',
+      });
+    } catch (err) {
+      if (err && err.errorCode === 400 && opts.reply_markup) {
+        return this.sendMessage(chatId, renderSimple(model) || '…', {
+          ...opts,
+          reply_markup: undefined,
+          parse_mode: 'HTML',
+        });
+      }
+      throw err;
+    }
   }
 
   // Редагує повідомлення, зберігаючи rich-формат (якщо можливо).
@@ -206,12 +226,34 @@ export class Telegram {
       } catch (err) {
         const code = err && err.errorCode;
         if (code !== 400 && code !== 404 && code !== 405) throw err;
+        if (code === 400 && opts.reply_markup) {
+          try {
+            return await this.call('editMessageText', {
+              chat_id: chatId,
+              message_id: messageId,
+              rich_message: { html: richHtml },
+            });
+          } catch {
+            // йдемо у звичайне повідомлення
+          }
+        }
       }
     }
-    return this.editMessageText(chatId, messageId, renderSimple(model) || '…', {
-      ...opts,
-      parse_mode: 'HTML',
-    });
+    try {
+      return await this.editMessageText(chatId, messageId, renderSimple(model) || '…', {
+        ...opts,
+        parse_mode: 'HTML',
+      });
+    } catch (err) {
+      if (err && err.errorCode === 400 && opts.reply_markup) {
+        return this.editMessageText(chatId, messageId, renderSimple(model) || '…', {
+          ...opts,
+          reply_markup: undefined,
+          parse_mode: 'HTML',
+        });
+      }
+      throw err;
+    }
   }
 
   // Видалення повідомлення з обліком ліміту Telegram (48 годин).

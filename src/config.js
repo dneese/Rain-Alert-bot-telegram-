@@ -5,7 +5,7 @@ const num = (v, d) => (v === undefined || v === '' || isNaN(Number(v)) ? d : Num
 
 export function buildConfig(env = {}) {
   return {
-    version: env.BOT_VERSION || '3.0.0',
+    version: env.BOT_VERSION || '3.1.0',
 
     telegram: {
       token: env.TELEGRAM_BOT_TOKEN || env.BOT_TOKEN || '',
@@ -20,6 +20,8 @@ export function buildConfig(env = {}) {
       days: num(env.FORECAST_DAYS, 3),              // сьогодні + 2 дні
       cacheTtlMs: num(env.OM_CACHE_TTL_MS, 2 * 60 * 60 * 1000),
       cacheKeepMs: num(env.OM_CACHE_KEEP_MS, 6 * 60 * 60 * 1000),
+      // Ручний запит («/now», «Оновити»): дані старші за це — оновлюємо.
+      manualRefreshMs: num(env.MANUAL_REFRESH_MS, 15 * 60 * 1000),
       clusterGrid: num(env.CLUSTER_GRID_DEG, 0.1),  // ~10 км
       maxCoordsPerRequest: num(env.OM_MAX_COORDS, 50),
       timeoutMs: num(env.OPEN_METEO_TIMEOUT_MS, 15000),
@@ -29,8 +31,17 @@ export function buildConfig(env = {}) {
 
     // OpenWeatherMap: ключ належить КОРИСТУВАЧЕВІ (див. settings.owm_key).
     // Глобального ключа бота немає — щоб не витрачати чужі квоти.
+    //
+    // Якщо ключ є, OWM — ЄДИНЕ джерело для цього користувача:
+    // Open-Meteo для нього взагалі не запитується.
     owm: {
       timeoutMs: num(env.OWM_TIMEOUT_MS, 12000),
+      // Прогноз OWM має крок 3 години — оновлювати його частіше, ніж раз
+      // на 15 хв, немає сенсу (і це витрачає квоту: 1000 запитів/добу).
+      cacheTtlMs: num(env.OWM_CACHE_TTL_MS, 60 * 60 * 1000),
+      cacheKeepMs: num(env.OWM_CACHE_KEEP_MS, 3 * 60 * 60 * 1000),
+      // Для ручного запиту («/now») оновлюємо дані, якщо вони старші за це.
+      manualRefreshMs: num(env.MANUAL_REFRESH_MS, 15 * 60 * 1000),
     },
 
     alerts: {
@@ -50,12 +61,14 @@ export function buildConfig(env = {}) {
 
     // Пороги небезпеки (наближено до української шкали попереджень).
     thresholds: {
-      rainMm: num(env.RAIN_THRESHOLD_MM, 0.5),          // мінімум для «опади»
-      rainOrangeMm: num(env.RAIN_ORANGE_MM_H, 7),
-      rainRedMm: num(env.RED_RAIN_MM_H, 15),
-      snowCm: num(env.SNOW_YELLOW_CM_H, 1),
-      snowOrangeCm: num(env.SNOW_ORANGE_CM_H, 3),
-      snowRedCm: num(env.SNOW_RED_CM_H, 6),
+      // Мета — попередити, що опади починаються, навіть якщо вони невеликі.
+      // Тому жовтий поріг низький: 0.2 мм/год дощу або 0.3 см снігу.
+      rainMm: num(env.RAIN_THRESHOLD_MM, 0.2),          // мінімум для «опади»
+      rainOrangeMm: num(env.RAIN_ORANGE_MM_H, 3),
+      rainRedMm: num(env.RED_RAIN_MM_H, 8),
+      snowCm: num(env.SNOW_YELLOW_CM_H, 0.3),
+      snowOrangeCm: num(env.SNOW_ORANGE_CM_H, 2),
+      snowRedCm: num(env.SNOW_RED_CM_H, 5),
       windYellowKmh: num(env.WIND_YELLOW_KMH, 50),
       windOrangeKmh: num(env.WIND_ORANGE_KMH, 70),
       windRedKmh: num(env.WIND_REED_KMH, 90),

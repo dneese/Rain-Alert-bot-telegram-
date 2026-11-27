@@ -63,18 +63,14 @@ export function formatDate(dateKey, lang = 'uk') {
 }
 
 // Локалізований «stamp» часу оновлення.
-export function formatStamp(ts, lang = 'uk') {
+// tzOffsetSec — зсув часового поясу локації (напр. 7200 для Europe/Kyiv).
+// Без нього показуємо UTC — але користувач порівнює з своїм годинником,
+// тому для локації завжди передаємо зсув.
+export function formatStamp(ts, lang = 'uk', tzOffsetSec = 0) {
   if (!ts) return '';
-  const p = localParts(ts, 0);
+  const p = localParts(ts, tzOffsetSec);
   const day = formatDate(p.dateKey, lang);
-  try {
-    const time = new Intl.DateTimeFormat(lang, {
-      hour: '2-digit', minute: '2-digit', timeZone: 'UTC', hour12: false,
-    }).format(new Date(ts));
-    return `${day}, ${time}`;
-  } catch {
-    return `${day}, ${p.hhmm}`;
-  }
+  return `${day}, ${pad2(p.hour)}:${pad2(p.minute)}`;
 }
 
 export function hoursSince(ts, now = Date.now()) {

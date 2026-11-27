@@ -179,9 +179,12 @@ test('огляд створюється один раз і редагуєтьс�
     assert.match(tg.sent[0].text, /Небезпечні явища/);
     assert.match(tg.sent[0].text, /дощ/);
 
-    // Повторний запуск через 2 години — без дублів.
+    // Повторний запуск через 2 години — огляд не дублюється (лише редагується).
+    // Попередження про опади, які вже тривають, надсилається окремо —
+    // це інше повідомлення, не дубль огляду.
     await runForecasts({ cfg, store, tg, now: now + 2 * HOUR });
-    assert.equal(tg.sent.length, 1, 'дублів не створюємо');
+    const overviews = tg.sent.filter((m) => /Небезпечні явища/.test(m.text));
+    assert.equal(overviews.length, 1, 'дублів не створюємо');
     assert.equal(tg.edited.length, 1, 'редагуємо те саме повідомлення');
   } finally {
     restore();

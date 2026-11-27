@@ -14,13 +14,23 @@ import { LANG_NAMES } from '../menu.js';
 
 export const SEV_ICON = ['', '🟡', '🟠', '🔴'];
 
+// Назва джерела, яке РЕАЛЬНО використали для цього екрана.
+export function sourceLabel(lang, source) {
+  return t(lang, source === 'owm' ? 'source_owm' : 'source_om');
+}
+
+// Рядок «📡 Джерела: …» для футера.
+function sourceLine(lang, source) {
+  return `📡 ${t(lang, 'sources_line', { source: sourceLabel(lang, source) })}`;
+}
+
 // ---------- Дашборд ----------
 
 // rows: [{ name, temp, risk, default }]
 export function buildDashboard(opts) {
   const {
     lang, locations = [], rows = [], settings = {}, paused = false,
-    version = '', updatedAt = 0, hasKey = false,
+    version = '', updatedAt = 0, hasKey = false, source = 'om', tzOffsetSec = 0,
   } = opts;
 
   const blocks = [];
@@ -52,7 +62,7 @@ export function buildDashboard(opts) {
   ].join(' · ');
 
   blocks.push(details(t(lang, 'dash_settings_sum'), [p(facts)]));
-  blocks.push(footer(`📡 ${esc(t(lang, 'sources_line'))} · 🕒 ${esc(formatStamp(updatedAt, lang))} · v${esc(version)}`));
+  blocks.push(footer(`${sourceLine(lang, source)} · 🕒 ${esc(formatStamp(updatedAt, lang, tzOffsetSec))} · v${esc(version)}`));
 
   return blocks;
 }
@@ -112,14 +122,15 @@ export function buildOwmScreen(opts) {
 
 export function buildNowcastScreen(opts) {
   const {
-    lang, place, nowcast, updatedAt = 0, current = null, currentSource = '',
+    lang, place, nowcast, updatedAt = 0, current = null, currentSource = '', source = 'om',
+    tzOffsetSec = 0,
   } = opts;
   const blocks = [h(2, t(lang, 'now_title'))];
   if (place) blocks.push(p(`📍 <b>${esc(place)}</b>`));
 
   if (!nowcast || !nowcast.available) {
     blocks.push(p(`<b>${esc(t(lang, 'now_unknown'))}</b>`));
-    blocks.push(footer(`📡 ${esc(t(lang, 'sources_line'))} · 🕒 ${esc(formatStamp(updatedAt, lang))}`));
+    blocks.push(footer(`${sourceLine(lang, source)} · 🕒 ${esc(formatStamp(updatedAt, lang, tzOffsetSec))}`));
     return blocks;
   }
 
@@ -134,7 +145,12 @@ export function buildNowcastScreen(opts) {
     if (current.apparentC !== null && current.apparentC !== undefined) {
       bits.push(`${t(lang, 'card_now_feels')} ${Math.round(current.apparentC)}${c}`);
     }
-    if (current.gustKmh !== null && current.gustKmh !== undefined) {
+    // Вітер: показуємо швидкість. Пориви — лише якщо вони справді сильні
+    // (від 50 км/год), інакше це плутає ("34 км/год поривів" — це не вітер).
+    if (current.windKmh !== null && current.windKmh !== undefined) {
+      bits.push(`${t(lang, 'card_now_wind')} ${Math.round(current.windKmh)} ${t(lang, 'unit_kmh')}`);
+    }
+    if (current.gustKmh !== null && current.gustKmh !== undefined && current.gustKmh >= GUST_MIN_KMH) {
       bits.push(`${t(lang, 'card_now_gust')} ${Math.round(current.gustKmh)} ${t(lang, 'unit_kmh')}`);
     }
     if (bits.length) {
@@ -147,22 +163,29 @@ export function buildNowcastScreen(opts) {
   const rain = precipLine(nowcast, lang);
   if (rain) blocks.push(p(rain));
 
-  blocks.push(footer(`📡 ${esc(t(lang, 'sources_line'))} · 🕒 ${esc(formatStamp(updatedAt, lang))}`));
+  blocks.push(footer(`${sourceLine(lang, source)} · 🕒 ${esc(formatStamp(updatedAt, lang, tzOffsetSec))}`));
   return blocks;
 }
+
+// Поріг, з якого показуємо пориви. Нижче — це не «небезпечний вітер»,
+// а нормальний шум, і такий рядок лише плутає («пориви 34 км/год»).
+const GUST_MIN_KMH = 50;
 
 // Рядок про опади: «Опади 14:00–16:00 · до 0.8 мм».
 export function precipLine(nowcast, lang) {
   if (!nowcast) return '';
   const windows = nowcast.timeline || [];
+  const kind = nowcast.precipKind;
+  const icon = (kind === 'snow' || kind === 'heavy_snow') ? '❄️'
+    : (kind === 'mixed' || kind === 'sleet') ? '🧊' : '💧';
   if (windows.length) {
     const parts = windows.slice(0, 3).map((w) => (
       `${w.from}–${w.to} · ${t(lang, 'now_precip_to')} ${w.mm.toFixed(1)} ${t(lang, 'unit_mm')}`
     ));
-    return `💧 ${esc(t(lang, 'now_precip'))} ${parts.join(' · ')}`;
+    return `${icon} ${esc(t(lang, 'now_precip'))} ${parts.join(' · ')}`;
   }
   if (nowcast.totalMm >= 0.2) {
-    return `💧 ${esc(t(lang, 'now_total', { value: nowcast.totalMm.toFixed(1) }))}`;
+    return `${icon} ${esc(t(lang, 'now_total', { value: nowcast.totalMm.toFixed(1) }))}`;
   }
   return '';
 }
@@ -175,6 +198,14 @@ function cap(s) {
   return str ? str.charAt(0).toLocaleUpperCase() + str.slice(1) : str;
 }
 
+// Що саме йде: дощ / сніг / мокрий сніг.
+export function precipWord(nowcast, lang) {
+  const kind = (nowcast && (nowcast.nowKind || nowcast.precipKind)) || null;
+  if (kind === 'snow' || kind === 'heavy_snow') return t(lang, 'precip_snow');
+  if (kind === 'mixed' || kind === 'sleet') return t(lang, 'precip_mixed');
+  return t(lang, 'precip_rain');
+}
+
 export function nowcastVerdict(nowcast, lang) {
   if (!nowcast || !nowcast.available) return { text: t(lang, 'now_unknown'), tone: 'ok' };
   if (nowcast.advice === 'storm') return { text: t(lang, 'now_storm'), tone: 'bad' };
@@ -182,10 +213,10 @@ export function nowcastVerdict(nowcast, lang) {
   if (nowcast.advice === 'raining') {
     if (nowcast.endsInMin !== null && nowcast.endsInMin !== undefined) {
       const at = nowcast.endsAtLabel ? ` ${t(lang, 'now_at', { time: nowcast.endsAtLabel })}` : '';
-      return { text: `${t(lang, 'now_raining')}${at}`, tone: 'bad' };
+      return { text: `${t(lang, 'now_raining', { what: precipWord(nowcast, lang) })}${at}`, tone: 'bad' };
     }
     return {
-      text: `${t(lang, 'now_raining')}. ${cap(t(lang, 'now_ends_unknown'))}`,
+      text: `${t(lang, 'now_raining', { what: precipWord(nowcast, lang) })}. ${cap(t(lang, 'now_ends_unknown'))}`,
       tone: 'bad',
     };
   }
@@ -193,7 +224,10 @@ export function nowcastVerdict(nowcast, lang) {
   if (nowcast.startsInMin !== null && nowcast.startsInMin !== undefined) {
     const at = nowcast.startsAtLabel ? ` ${t(lang, 'now_at', { time: nowcast.startsAtLabel })}` : '';
     if (nowcast.advice === 'leave_now') {
-      return { text: `${t(lang, 'now_go_now', { min: nowcast.startsInMin })}${at}`, tone: 'ok' };
+      return {
+        text: `${t(lang, 'now_go_now', { what: precipWord(nowcast, lang), min: nowcast.startsInMin })}${at}`,
+        tone: 'ok',
+      };
     }
     return { text: `${t(lang, 'now_wait', { min: nowcast.startsInMin })}${at}`, tone: 'warn' };
   }
@@ -204,12 +238,12 @@ export function nowcastVerdict(nowcast, lang) {
 // ---------- Про бот ----------
 
 export function buildAboutScreen(opts) {
-  const { lang, version = '', settings = {}, hasKey = false } = opts;
+  const { lang, version = '', settings = {}, hasKey = false, source = 'om' } = opts;
   const interval = settings.interval_min || 15;
   return [
     h(2, `🌦 ${t(lang, 'dash_title')}`),
     p(t(lang, 'about_text', { version, interval, value: interval })),
-    p(`📡 ${esc(t(lang, 'sources_line'))}`),
+    p(sourceLine(lang, source)),
   ];
 }
 

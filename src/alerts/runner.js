@@ -2,8 +2,8 @@
 // Логіка карток і попереджень повторює виправлену логіку Apps Script.
 
 import { analyzeForecast } from '../forecast/analyze.js';
-import { loadForecasts, clusterKey, clusterCenter } from '../forecast/openmeteo.js';
-import { loadOwmCurrent } from '../forecast/owm.js';
+import { clusterKey, clusterCenter } from '../forecast/openmeteo.js';
+import { loadSourcePayloads } from '../forecast/source.js';
 import { buildNowcast } from '../forecast/nowcast.js';
 import { buildOverviewModel, collectDangerEvents, HORIZON_HOURS } from './overview.js';
 import { syncOverviewMessage, cleanupLegacyCards } from './block.js';
@@ -16,29 +16,20 @@ async function collectLocations(store, users) {
   return all.filter((loc) => chatIds.has(loc.chat_id));
 }
 
-// Поточний стан з двох джерел: Open-Meteo — основне, OWM — доповнення.
-export function mergeCurrent(om, owm) {
-  if (!om && !owm) return null;
-  if (!om) {
-    return {
-      tempC: owm.tempC ?? null,
-      apparentC: owm.feelsLikeC ?? null,
-      precipMm: owm.precipMm ?? null,
-      code: owm.code ?? null,
-      kind: owm.code === 71 || owm.code === 73 || owm.code === 75 || owm.code === 77 ? 'snow' : 'rain',
-      windKmh: owm.windKmh ?? null,
-      gustKmh: owm.gustKmh ?? null,
-      snowNow: (owm.snowMm || 0) > 0,
-      provider: 'owm',
-    };
-  }
-  const out = { ...om };
-  if (owm) {
-    out.snowNow = (owm.snowMm || 0) > 0;
-    if (!out.precipMm && owm.precipMm) out.precipMm = owm.precipMm;
-    out.owmDescription = owm.description;
-  }
-  return out;
+// Поточний стан із payload (джерело вже визначене користувачем).
+export function mergeCurrent(payload) {
+  if (!payload || !payload.current) return null;
+  const c = payload.current;
+  return {
+    tempC: c.temperature_2m ?? null,
+    apparentC: c.apparent_temperature ?? null,
+    precipMm: c.precipitation ?? null,
+    code: c.weather_code ?? null,
+    kind: null,
+    windKmh: c.wind_speed_10m ?? null,
+    gustKmh: c.wind_gusts_10m ?? null,
+    provider: payload.source || 'om',
+  };
 }
 
 // opts: { cfg, store, tg, now?, onlyChatId?, cards?, editMessageId? }
@@ -70,7 +61,7 @@ export async function runForecasts(opts = {}) {
     });
   }
 
-  // Кластеризація координат: nearby локації — один запит Open-Meteo.
+  // Кластеризація координат: nearby локації — один запит джерела.
   const clusters = new Map();
   for (const loc of locations) {
     const key = clusterKey(loc.lat, loc.lon, cfg.forecast.clusterGrid);
@@ -80,52 +71,42 @@ export async function runForecasts(opts = {}) {
     }
   }
 
-  const forecasts = await loadForecasts(store, cfg, [...clusters.values()]);
-  // Мапимо по ключу кластера (не за індексом!): loadForecasts може повернути
-  // результати в іншому порядку (кешовані — першими).
-  const forecastByCluster = new Map();
-  for (const f of forecasts) {
-    if (f && f.key) forecastByCluster.set(f.key, f);
-  }
-
-  // OpenWeatherMap — персональний ключ кожного користувача.
-  // Без ключа працюємо лише на Open-Meteo. Запити групуються за парою
-  // (ключ, кластер), щоб не дублювати запити для спільних локацій.
-  const owmByUserCluster = new Map();
+  // Джерело для кожного чату: є персональний ключ OWM → тільки OWM.
+  const sourceByChat = new Map();
   const owmKeyByChat = new Map();
-  const chatsWithKey = new Set();
   for (const [chatId, ctx] of ctxByChat) {
     const key = ctx.settings && ctx.settings.owm_key ? String(ctx.settings.owm_key) : '';
     owmKeyByChat.set(chatId, key);
-    if (key) chatsWithKey.add(chatId);
+    sourceByChat.set(chatId, key ? 'owm' : 'om');
   }
-  if (chatsWithKey.size) {
-    const wanted = new Map(); // `${key}|${clusterKey}` -> { key, lat, lon, clusterKey }
-    for (const loc of locations) {
-      const key = owmKeyByChat.get(loc.chat_id);
-      if (!key) continue;
-      const cluster = clusters.get(clusterKey(loc.lat, loc.lon, cfg.forecast.clusterGrid));
-      if (!cluster) continue;
-      const mapKey = `${key}|${cluster.key}`;
-      if (!wanted.has(mapKey)) {
-        wanted.set(mapKey, { key, lat: cluster.lat, lon: cluster.lon, clusterKey: cluster.key });
-      }
-    }
-    for (const entry of wanted.values()) {
-      const res = await loadOwmCurrent(cfg, [{
-        key: entry.clusterKey, lat: entry.lat, lon: entry.lon,
-      }], entry.key);
-      const data = res.get(entry.clusterKey);
-      if (data) owmByUserCluster.set(`${entry.key}|${entry.clusterKey}`, data);
-    }
-  }
+
+  const requests = locations.map((loc) => {
+    const cluster = clusters.get(clusterKey(loc.lat, loc.lon, cfg.forecast.clusterGrid));
+    const source = sourceByChat.get(loc.chat_id) || 'om';
+    return {
+      id: loc.id,
+      source,
+      key: owmKeyByChat.get(loc.chat_id) || '',
+      lat: cluster.lat,
+      lon: cluster.lon,
+      clusterKey: cluster.key,
+      force: opts.forceRefresh === true,
+      // Ручний запит: оновлюємо, якщо дані старші за 15 хв.
+      forceMs: opts.forceRefresh === true ? cfg.forecast.manualRefreshMs : undefined,
+    };
+  });
+
+  const payloads = await loadSourcePayloads(store, cfg, requests);
 
   const stats = { users: users.length, locations: locations.length, sent: 0, edited: 0, alerts: 0, removed: 0, errors: 0 };
   const overviewByChat = new Map();
 
   for (const loc of locations) {
     const key = clusterKey(loc.lat, loc.lon, cfg.forecast.clusterGrid);
-    const forecast = forecastByCluster.get(key);
+    const entry = payloads.get(loc.id);
+    const forecast = entry
+      ? { data: entry.data, fetchedAt: entry.fetchedAt, stale: entry.stale }
+      : null;
     if (!forecast || !forecast.data) {
       console.warn(`[runner] немає даних для локації ${loc.id} (${loc.lat}, ${loc.lon})`);
       stats.errors += 1;
@@ -139,12 +120,9 @@ export async function runForecasts(opts = {}) {
     const analysis = analyzeForecast(forecast.data, { cfg, nowMs: now });
     const todayKey = analysis.now.dateKey;
 
-    // Поточний стан: Open-Meteo — основне, OWM доповнює (дощ уже йде?).
-    const owmKey = owmKeyByChat.get(loc.chat_id) || '';
-    const owm = owmKey
-      ? (owmByUserCluster.get(`${owmKey}|${key}`) || null)
-      : null;
-    const current = mergeCurrent(analysis.current, owm);
+    // Поточний стан — із того самого джерела, що й прогноз.
+    const current = mergeCurrent(forecast.data);
+    const source = entry.source || 'om';
 
     // Nowcast (15-хв): «чи можна виходити зараз?»
     const nowcast = buildNowcast(forecast.data, { cfg, nowMs: now });
@@ -161,6 +139,8 @@ export async function runForecasts(opts = {}) {
           todayKey,
           updatedAt: forecast.stale ? 0 : forecast.fetchedAt,
           stale: Boolean(forecast.stale),
+          source,
+          tzOffsetSec: forecast.data.utc_offset_seconds || 0,
           locationIds: [],
         });
       }
@@ -202,6 +182,8 @@ export async function runForecasts(opts = {}) {
         todayKey: bucket.todayKey,
         updatedAt: bucket.updatedAt,
         stale: bucket.stale,
+        source: bucket.source,
+        tzOffsetSec: bucket.tzOffsetSec,
       });
       const block = await syncOverviewMessage({
         tg,
@@ -247,6 +229,9 @@ export async function refreshChat(env, chatId, opts = {}) {
     onlyChatId: chatId,
     cards: true,
     editMessageId: opts.editMessageId || null,
+    // Ручний запит («/alerts», «Оновити») — оновлюємо дані, якщо вони
+    // старші за 15 хв, щоб не показувати прогноз зранку ввечері.
+    forceRefresh: opts.forceRefresh !== false,
   });
   return { ok: true, stats };
 }

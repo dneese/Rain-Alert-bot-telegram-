@@ -338,8 +338,12 @@ export function makeConfig(overrides = {}) {
     forecast: {
       days: 3, cacheTtlMs: 7200000, cacheKeepMs: 21600000, clusterGrid: 0.1,
       maxCoordsPerRequest: 50, timeoutMs: 1000, retries: 0, fallbackTz: 'Europe/Kyiv',
+      manualRefreshMs: 900000,
     },
-    owm: { timeoutMs: 1000 },
+    owm: {
+      timeoutMs: 1000,
+      cacheTtlMs: 3600000, cacheKeepMs: 10800000, manualRefreshMs: 900000,
+    },
     alerts: {
       soonWindowHours: 3, candidateDelayMs: 600000, cardTtlHours: 36, cardDeadHours: 47,
       staleStampMs: 21600000, futureStaleMs: 43200000, sendConcurrency: 10,
@@ -347,8 +351,8 @@ export function makeConfig(overrides = {}) {
       defaultLeadHours: 3, maxLeadHours: 12,
     },
     thresholds: {
-      rainMm: 0.5, rainOrangeMm: 7, rainRedMm: 15,
-      snowCm: 1, snowOrangeCm: 3, snowRedCm: 6,
+      rainMm: 0.2, rainOrangeMm: 3, rainRedMm: 8,
+      snowCm: 0.3, snowOrangeCm: 2, snowRedCm: 5,
       windYellowKmh: 50, windOrangeKmh: 70, windRedKmh: 90,
       heatYellowC: 30, heatOrangeC: 35, heatRedC: 39,
       coldYellowC: -12, coldOrangeC: -20, coldRedC: -26,

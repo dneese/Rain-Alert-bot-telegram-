@@ -15,7 +15,8 @@ import {
 } from './ui/screens.js';
 import { analyzeForecast, iconOfKind } from './forecast/analyze.js';
 import { buildNowcast } from './forecast/nowcast.js';
-import { loadForecasts, clusterKey, clusterCenter, cacheKeyFor } from './forecast/openmeteo.js';
+import { clusterKey, clusterCenter } from './forecast/openmeteo.js';
+import { cacheKeyForSource, loadSourcePayloads } from './forecast/source.js';
 import { verifyOwmKey } from './forecast/owm.js';
 import { rangeLabel } from './util/time.js';
 
@@ -38,16 +39,20 @@ function maskKey(key) {
 }
 
 // Актуальний стан по локаціях — із кешу прогнозу в D1 (без запиту до API).
-async function dashboardRows(store, cfg, locations, lang = 'uk') {
+async function dashboardRows(store, cfg, locations, lang = 'uk', source = 'om', owmKey = '') {
   const rows = [];
   let updatedAt = 0;
+  let tzOffsetSec = 0;
   for (const loc of locations) {
     const center = clusterCenter(loc.lat, loc.lon, cfg.forecast.clusterGrid);
-    const cached = await store.getCachedForecast(cacheKeyFor(center.lat, center.lon));
+    const cached = await store.getCachedForecast(cacheKeyForSource(center.lat, center.lon, source, owmKey));
     let temp = '';
     let risk = '';
     if (cached && cached.payload) {
       if (cached.fetchedAt > updatedAt) updatedAt = cached.fetchedAt;
+      if (!tzOffsetSec && cached.payload.utc_offset_seconds) {
+        tzOffsetSec = cached.payload.utc_offset_seconds;
+      }
       const analysis = analyzeForecast(cached.payload, { cfg, nowMs: Date.now() });
       const cur = analysis.current;
       if (cur && cur.tempC !== null && cur.tempC !== undefined) {
@@ -67,37 +72,47 @@ async function dashboardRows(store, cfg, locations, lang = 'uk') {
       default: Boolean(loc.is_default),
     });
   }
-  return { rows, updatedAt };
+  return { rows, updatedAt, tzOffsetSec };
 }
 
-// Nowcast для конкретної локації (свіжий прогноз або кеш).
-async function nowcastForLocation(env, loc) {
+// Nowcast для конкретної локації. На ручний запит («/now») дані
+// ОБОВ'ЯЗКОВО оновлюються, якщо вони старші за 15 хв — інакше користувач
+// бачить ранковий прогноз у вечір.
+async function nowcastForLocation(env, loc, opts = {}) {
   const { store, cfg } = env;
+  const settings = await store.getSettings(opts.chatId || loc.chat_id);
+  const owmKey = settings && settings.owm_key ? String(settings.owm_key) : '';
+  const source = owmKey ? 'owm' : 'om';
   const center = clusterCenter(loc.lat, loc.lon, cfg.forecast.clusterGrid);
-  let payload = null;
-  let updatedAt = 0;
-  const cached = await store.getCachedForecast(cacheKeyFor(center.lat, center.lon));
-  if (cached && cached.payload) {
-    payload = cached.payload;
-    updatedAt = cached.fetchedAt;
-  }
-  if (!payload || Date.now() - updatedAt > cfg.forecast.cacheTtlMs) {
-    const fresh = await loadForecasts(store, cfg, [{
-      key: center.key, lat: center.lat, lon: center.lon,
-    }]);
-    if (fresh && fresh.length && fresh[0].data) {
-      payload = fresh[0].data;
-      updatedAt = fresh[0].fetchedAt;
-    }
-  }
+
+  const minAge = opts.fresh ? cfg.forecast.manualRefreshMs : cfg.forecast.cacheTtlMs;
+  const payloads = await loadSourcePayloads(store, cfg, [{
+    id: loc.id,
+    source,
+    key: owmKey,
+    lat: center.lat,
+    lon: center.lon,
+    clusterKey: center.key,
+    force: true,
+    forceMs: minAge,
+  }]);
+
+  const entry = payloads.get(loc.id);
+  const payload = entry ? entry.data : null;
   if (!payload) return null;
   const analysis = analyzeForecast(payload, { cfg, nowMs: Date.now() });
   return {
     nowcast: buildNowcast(payload, { cfg, nowMs: Date.now() }),
     current: analysis.current || null,
-    currentSource: 'Open-Meteo',
-    updatedAt,
+    currentSource: source === 'owm' ? t(langOf(opts), 'source_owm') : t(langOf(opts), 'source_om'),
+    source,
+    updatedAt: entry.fetchedAt,
+    tzOffsetSec: payload.utc_offset_seconds || 0,
   };
+}
+
+function langOf(opts) {
+  return (opts && opts.lang) || 'uk';
 }
 
 async function homeModel(env, chatId, lang) {
@@ -105,7 +120,10 @@ async function homeModel(env, chatId, lang) {
   const locations = await store.listLocations(chatId);
   const settings = await store.getSettings(chatId);
   const user = await store.getUser(chatId);
-  const { rows, updatedAt } = await dashboardRows(store, cfg, locations, lang);
+  const source = settings.owm_key ? 'owm' : 'om';
+  const { rows, updatedAt, tzOffsetSec } = await dashboardRows(
+    store, cfg, locations, lang, source, settings.owm_key || '',
+  );
   return buildDashboard({
     lang,
     locations,
@@ -115,6 +133,8 @@ async function homeModel(env, chatId, lang) {
     version: cfg.version,
     updatedAt,
     hasKey: Boolean(settings.owm_key),
+    source,
+    tzOffsetSec,
   });
 }
 
@@ -130,14 +150,17 @@ async function sendMain(env, chatId, lang) {
 async function answerNowcast(env, chatId, lang, loc, opts = {}) {
   const { tg } = env;
   await tg.sendThinkingDraft(chatId);
-  const result = await nowcastForLocation(env, loc);
+  // Ручний запит → свіжі дані (старіші за 15 хв — оновлюємо).
+  const result = await nowcastForLocation(env, loc, { chatId, lang, fresh: true });
   const model = buildNowcastScreen({
     lang,
     place: placeName(loc),
     nowcast: result ? result.nowcast : null,
     current: result ? result.current : null,
     currentSource: result ? result.currentSource : '',
+    source: result ? result.source : 'om',
     updatedAt: result ? result.updatedAt : 0,
+    tzOffsetSec: result ? result.tzOffsetSec : 0,
   });
   const markup = {
     inline_keyboard: [
@@ -434,6 +457,7 @@ async function handleCallback(env, callback) {
         version: cfg.version,
         settings,
         hasKey: Boolean(settings.owm_key),
+        source: settings.owm_key ? 'owm' : 'om',
       });
       return edit(model, mainMenu(lang));
     }

@@ -64,8 +64,8 @@ test('опади 15 хв підсумовуються лише для своєї
 test('рівні небезпеки для опадів, вітру, спеки та холоду', () => {
   const payload = payloadWithHourly('2026-11-26', [
     { hour: 10, code: 61, precip: 1 },
-    { hour: 11, code: 65, precip: 8 },
-    { hour: 12, code: 65, precip: 16 },
+    { hour: 11, code: 65, precip: 6 },
+    { hour: 12, code: 65, precip: 10 },
     { hour: 13, code: 0, gust: 80 },
     { hour: 14, code: 0, gust: 95 },
     { hour: 15, code: 0, apparent: 36 },

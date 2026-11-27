@@ -85,7 +85,8 @@ export function metricLine(metric, kind, lang) {
 // places: [{ name, events: [...] }] — по одному блоку на локацію.
 export function buildOverviewModel(opts) {
   const {
-    lang, places = [], todayKey, updatedAt = 0, stale = false,
+    lang, places = [], todayKey, updatedAt = 0, stale = false, source = 'om',
+    tzOffsetSec = 0,
   } = opts;
 
   const blocks = [];
@@ -94,7 +95,7 @@ export function buildOverviewModel(opts) {
   const withEvents = places.filter((pl) => pl.events && pl.events.length);
   if (!withEvents.length) {
     blocks.push(p(`<b>${esc(t(lang, 'alerts_none'))}</b>`));
-    blocks.push(footer(`📡 ${esc(t(lang, 'sources_line'))} · 🕒 ${esc(formatStamp(updatedAt, lang))}`));
+    blocks.push(footer(`📡 ${esc(t(lang, 'sources_line', { source: source === 'owm' ? t(lang, 'source_owm') : t(lang, 'source_om') }))} · 🕒 ${esc(formatStamp(updatedAt, lang, tzOffsetSec))}`));
     return blocks;
   }
 
@@ -113,10 +114,10 @@ export function buildOverviewModel(opts) {
   }
 
   if (stale) {
-    blocks.push(p(`⚠️ ${esc(t(lang, 'card_stale', { when: formatStamp(updatedAt, lang), age: 0 }))}`));
+    blocks.push(p(`⚠️ ${esc(t(lang, 'card_stale', { when: formatStamp(updatedAt, lang, tzOffsetSec), age: 0 }))}`));
   }
 
-  blocks.push(footer(`📡 ${esc(t(lang, 'sources_line'))} · 🕒 ${esc(formatStamp(updatedAt, lang))}`));
+  blocks.push(footer(`📡 ${esc(t(lang, 'sources_line', { source: source === 'owm' ? t(lang, 'source_owm') : t(lang, 'source_om') }))} · 🕒 ${esc(formatStamp(updatedAt, lang, tzOffsetSec))}`));
   return blocks;
 }
 

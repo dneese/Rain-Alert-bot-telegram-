@@ -6,3 +6,10 @@ preview/
 .env
 .env.*
 .secrets.local.json
+
+# Локальні артефакти діагностики (містять ключі й кеші)
+.key.txt
+.keys.json
+.fc.json
+.tail.err
+.tail.log

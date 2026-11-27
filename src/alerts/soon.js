@@ -48,13 +48,20 @@ export function windowMetric(analysis, win) {
 }
 
 // Ближнє вікно з опадами/грозою (в межах leadHours).
+//
+// ВАЖЛИВО: враховуємо і вікна, які вже ТРИВАЮТЬ зараз. Інакше
+// користувач не отримує попередження, коли нічого не працювало (напр.
+// ніч у тиші) — а погода вже змінилася. Ключ дедуплікації не дає
+// надіслати таке попередження двічі.
 export function findSoonWindow(analysis, leadHours) {
   const candidates = [];
   for (const win of analysis.windows) {
     if (!['rain', 'snow', 'storm'].includes(win.type)) continue;
     const hoursUntil = win.absStart - analysis.nowAbs;
-    if (hoursUntil < 1 || hoursUntil > leadHours) continue;
-    candidates.push({ ...win, kind: win.type, hoursUntil });
+    const ongoing = hoursUntil <= 0 && win.absEnd >= analysis.nowAbs;
+    if (hoursUntil > leadHours) continue;
+    if (hoursUntil < 1 && !ongoing) continue;
+    candidates.push({ ...win, kind: win.type, hoursUntil, ongoing });
   }
   if (!candidates.length) return null;
   candidates.sort((a, b) => (
@@ -72,14 +79,24 @@ export function findDangerWindows(analysis, horizonHours = 24) {
     if (!['wind', 'heat', 'cold', 'storm'].includes(win.type)) continue;
     if (win.severity < 2) continue;
     const hoursUntil = win.absStart - analysis.nowAbs;
-    if (hoursUntil < 0 || hoursUntil > horizonHours) continue;
-    out.push({ ...win, kind: win.type, hoursUntil });
+    if (hoursUntil > horizonHours) continue;
+    // Вікно, яке вже закінчилося, не цікавить.
+    if (hoursUntil < 0 && win.absEnd < analysis.nowAbs) continue;
+    out.push({ ...win, kind: win.type, hoursUntil, ongoing: hoursUntil <= 0 });
   }
   out.sort((a, b) => (a.absStart - b.absStart) || (b.severity - a.severity));
   return out;
 }
 
-function alertTitle(kind, lang) {
+function alertTitle(kind, lang, ongoing = false) {
+  if (ongoing) {
+    if (kind === 'storm') return t(lang, 'soon_storm_now');
+    if (kind === 'snow') return t(lang, 'soon_snow_now');
+    if (kind === 'wind') return t(lang, 'soon_wind_now');
+    if (kind === 'heat') return t(lang, 'soon_heat_now');
+    if (kind === 'cold') return t(lang, 'soon_cold_now');
+    return t(lang, 'soon_rain_now');
+  }
   if (kind === 'storm') return t(lang, 'soon_storm_title');
   if (kind === 'snow') return t(lang, 'soon_snow_title');
   if (kind === 'wind') return t(lang, 'soon_wind_title');
@@ -105,7 +122,7 @@ function severityText(severity, lang) {
 
 export function buildAlertModel(opts) {
   const {
-    kind, win, place, lang, severity, metric, todayKey,
+    kind, win, place, lang, severity, metric, todayKey, ongoing = false,
   } = opts;
   const when = `${dayLabel(win.dateKey, todayKey || win.dateKey, lang)}, ${rangeLabel(win.startHour, Math.min(win.endHour + 1, 24))}`;
 
@@ -138,9 +155,10 @@ export function buildAlertModel(opts) {
 
   // Одне повідомлення — одна думка: ЩО → КОЛИ → НАСКІЛЬКИ → ЩО РОБИТИ.
   const blocks = [];
-  blocks.push(h(2, alertTitle(kind, lang)));
+  blocks.push(h(2, alertTitle(kind, lang, ongoing)));
   blocks.push(p(`📍 <b>${esc(place)}</b>`));
   blocks.push(p(`📅 <b>${esc(when)}</b>`));
+  if (ongoing) blocks.push(p(`<i>${esc(t(lang, 'soon_now_note'))}</i>`));
   if (details.length) blocks.push(p(details.join(' · ')));
   blocks.push(p(esc(severityText(severity, lang))));
   if (advice.length) blocks.push(ul(advice.map((a) => esc(a))));
@@ -158,7 +176,7 @@ export function buildAlertText(opts) {
 export async function maybeSendAlert(opts) {
   const {
     tg, store, cfg, chatId, lang, locationId, kind, win, severity,
-    metric, place, todayKey, now = Date.now(),
+    metric, place, todayKey, now = Date.now(), ongoing = false,
   } = opts;
 
   const key = `soon|${chatId}|${locationId}|${win.dateKey}|${win.startHour}|${kind}`;
@@ -191,7 +209,7 @@ export async function maybeSendAlert(opts) {
     }
   }
 
-  const model = buildAlertModel({ kind, win, place, lang, severity, metric, todayKey });
+  const model = buildAlertModel({ kind, win, place, lang, severity, metric, todayKey, ongoing });
   try {
     await tg.sendModel(chatId, model, {
       disable_notification: severity < 3,
@@ -253,6 +271,7 @@ export async function processLocationAlerts(opts) {
         place: location.name || `${location.lat.toFixed(2)}, ${location.lon.toFixed(2)}`,
         todayKey,
         now,
+        ongoing: Boolean(soon.ongoing),
       });
       results.push({ chatId: sub.chatId, kind: soon.kind, ...res });
     }
@@ -273,6 +292,7 @@ export async function processLocationAlerts(opts) {
         place: location.name || `${location.lat.toFixed(2)}, ${location.lon.toFixed(2)}`,
         todayKey,
         now,
+        ongoing: Boolean(danger.ongoing),
       });
       results.push({ chatId: sub.chatId, kind: danger.kind, ...res });
     }

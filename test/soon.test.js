@@ -209,6 +209,31 @@ test('у тихий час попередження не надсилаютьс�
   assert.equal(tg.sent.length, 0);
 });
 
+test('опади, які вже тривають — попередження теж надсилається', async () => {
+  // Реальна ситуація: опади почалися о 04:00, а користувач спить до 07:00
+  // (тихий час). О 07:00 бот має сказати, що опади йдуть.
+  const store = new FakeStore();
+  const tg = new FakeTelegram();
+  const cfg = makeConfig();
+  const payload = withRain(makePayload(), 4, 10, 0.5, 71);
+  const analysis = analysisAt(payload, 7);
+  const location = { id: 1, chat_id: 100, name: 'Львів', lat: 49.84, lon: 24.01 };
+  const subscribers = [{
+    chatId: 100, lang: 'uk', settings: { lead_hours: 1, quiet_start: 23, quiet_end: 7 }, alertThreadId: null,
+  }];
+  const base = Date.UTC(2026, 10, 26, 5, 0, 0); // 07:00 за київським часом
+
+  const soon = findSoonWindow(analysis, 1);
+  assert.ok(soon, 'триваюче вікно опадів знайдено');
+  assert.equal(soon.ongoing, true);
+
+  await processLocationAlerts({ tg, store, cfg, location, subscribers, analysis, now: base });
+  await processLocationAlerts({ tg, store, cfg, location, subscribers, analysis, now: base + 15 * MIN });
+  assert.equal(tg.sent.length, 1);
+  assert.match(tg.sent[0].text, /Сніг уже йде/);
+  assert.match(tg.sent[0].text, /04:00/);
+});
+
 test('перевірка тихих годин (ніч)', () => {
   assert.equal(inQuietHours({ quiet_start: 23, quiet_end: 7 }, 2), true);
   assert.equal(inQuietHours({ quiet_start: 23, quiet_end: 7 }, 12), false);

@@ -3,6 +3,8 @@
 // Bot API 9.4+: InlineKeyboardButton.style — «primary» (синя),
 // «success» (зелена), «danger» (червона). Використовуємо їх, щоб
 // головні дії читались одразу, без легенди.
+// ВАЖЛИВО: Telegram приймає ЛИШЕ ці три значення. Будь-яке інше
+// (напр. 'link') змушує відхилити все повідомлення з клавіатурою.
 
 import { t, LANGS } from './i18n/index.js';
 
@@ -23,9 +25,13 @@ export const SILENCE_OPTIONS = [
   { value: '22-6', label: '22:00–06:00' },
 ];
 
+// Telegram приймає рівно три значення style. Некоректне значення
+// відхиляє ВЕСЬ повідомлення разом із клавіатурою — тому фільтруємо.
+const VALID_STYLES = new Set(['primary', 'success', 'danger']);
+
 const btn = (text, callback_data, style) => {
   const b = { text, callback_data };
-  if (style) b.style = style;
+  if (style && VALID_STYLES.has(style)) b.style = style;
   return b;
 };
 
@@ -44,7 +50,7 @@ export function mainMenu(lang) {
         btn(t(lang, 'btn_now'), 'home:now', 'success')],
       [btn(t(lang, 'btn_locations'), 'home:locations', 'primary'),
         btn(t(lang, 'btn_settings'), 'home:settings', 'primary')],
-      [btn(t(lang, 'btn_about'), 'home:about', 'link')],
+      [btn(t(lang, 'btn_about'), 'home:about', 'primary')],
     ],
   };
 }
