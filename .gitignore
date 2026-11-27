@@ -11,5 +11,11 @@ preview/
 .key.txt
 .keys.json
 .fc.json
+.owm-cache.json
+.cache.json
+.cache2.json
+.sent.json
+.cand.json
+.deploy.log
 .tail.err
 .tail.log

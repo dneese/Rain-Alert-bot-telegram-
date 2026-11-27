@@ -138,7 +138,11 @@ export function buildAlertModel(opts) {
     const isWet = kind === 'rain' || kind === 'snow' || kind === 'storm';
     if (isWet && metric.maxPrecip > 0) {
       const icon = kind === 'snow' ? '❄️' : '☔';
-      details.push(`${icon} ${to} ${metric.maxPrecip.toFixed(1)} ${t(lang, 'unit_mm')}`);
+      // Сніг у сліди (0.04 мм) не виглядає як «0.0 мм» — пишемо верхню межу 0.1 мм.
+      const amount = metric.maxPrecip >= 0.1
+        ? metric.maxPrecip.toFixed(1)
+        : (0.1).toFixed(1);
+      details.push(`${icon} ${to} ${amount} ${t(lang, 'unit_mm')}`);
     }
     if (kind === 'wind' && metric.maxGust !== null) {
       details.push(`💨 ${to} ${Math.round(metric.maxGust)} ${t(lang, 'unit_kmh')}`);
@@ -157,14 +161,18 @@ export function buildAlertModel(opts) {
   const advice = adviceFor(kind, lang)
     .split(/,\s*/)
     .map((s) => s.trim().replace(/[.。]\s*$/, ''))
-    .filter(Boolean);
+    .filter(Boolean)
+    // Для слабкого рівня (1) лишаємо перші дві поради: «краще відкласти
+    // поїздку» надто категорично для снігу в сліди.
+    .slice(0, severity >= 2 ? undefined : 2);
 
   // Одне повідомлення — одна думка: ЩО → КОЛИ → НАСКІЛЬКИ → ЩО РОБИТИ.
   const blocks = [];
   blocks.push(h(2, alertTitle(kind, lang, state)));
   blocks.push(p(`📍 <b>${esc(place)}</b>`));
   blocks.push(p(`📅 <b>${esc(when)}</b>`));
-  if (ongoing) blocks.push(p(`<i>${esc(t(lang, 'soon_now_note'))}</i>`));
+  // «Триває зараз» — лише коли опади реально видно в спостереженні.
+  if (state === 'now') blocks.push(p(`<i>${esc(t(lang, 'soon_now_note'))}</i>`));
   if (details.length) blocks.push(p(details.join(' · ')));
   blocks.push(p(esc(severityText(severity, lang))));
   if (advice.length) blocks.push(ul(advice.map((a) => esc(a))));
