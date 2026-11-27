@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 지금 폭염',
   soon_cold_now: '🥶 지금 한파',
   soon_now_note: '지속 중',
-};
+
+  soon_expected_title: '🌦 예상: {what}',};

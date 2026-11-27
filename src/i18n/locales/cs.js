@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 Vlna horka právě teď',
   soon_cold_now: '🥶 Mrznoucí déšť právě teď',
   soon_now_note: 'trvá právě teď',
-};
+
+  soon_expected_title: '🌦 Očekáváme: {what}',};

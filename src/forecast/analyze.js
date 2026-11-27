@@ -75,6 +75,9 @@ function severityFor(precipMm, kind, apparentC, gustKmh, visibility, cfg) {
     if (snowCm >= th.snowRedCm) sev = 3;
     else if (snowCm >= th.snowOrangeCm) sev = 2;
     else if (snowCm >= th.snowCm) sev = 1;
+    // Навіть сніг у сліди — це подія, про яку треба попередити
+    // («очікується сніг»), просто рівень небезпеки мінімальний.
+    else if ((precipMm || 0) > 0) sev = 1;
     if (sev) parts.push({ type: 'snow', severity: sev });
   } else if (kind === 'thunder' || kind === 'hail') {
     parts.push({ type: 'storm', severity: kind === 'hail' ? 3 : 2 });
@@ -83,6 +86,7 @@ function severityFor(precipMm, kind, apparentC, gustKmh, visibility, cfg) {
     if ((precipMm || 0) >= th.rainRedMm) sev = 3;
     else if ((precipMm || 0) >= th.rainOrangeMm) sev = 2;
     else if ((precipMm || 0) >= th.rainMm) sev = 1;
+    else if ((precipMm || 0) > 0) sev = 1;
     if (sev) parts.push({ type: 'rain', severity: sev });
   }
 

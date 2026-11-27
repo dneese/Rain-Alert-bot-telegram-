@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 当前高温',
   soon_cold_now: '🥶 当前严寒',
   soon_now_note: '正在持续',
-};
+
+  soon_expected_title: '🌦 预计：{what}',};

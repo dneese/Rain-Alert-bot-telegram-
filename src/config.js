@@ -62,11 +62,12 @@ export function buildConfig(env = {}) {
     // Пороги небезпеки (наближено до української шкали попереджень).
     thresholds: {
       // Мета — попередити, що опади починаються, навіть якщо вони невеликі.
-      // Тому жовтий поріг низький: 0.2 мм/год дощу або 0.3 см снігу.
-      rainMm: num(env.RAIN_THRESHOLD_MM, 0.2),          // мінімум для «опади»
+      // Тому жовтий поріг низький: 0.15 мм/год дощу або 0.2 см снігу.
+      // Це «слабке» попередження (рівень 1); сильніші опади дають рівні 2–3.
+      rainMm: num(env.RAIN_THRESHOLD_MM, 0.15),         // мінімум для «опади»
       rainOrangeMm: num(env.RAIN_ORANGE_MM_H, 3),
       rainRedMm: num(env.RED_RAIN_MM_H, 8),
-      snowCm: num(env.SNOW_YELLOW_CM_H, 0.3),
+      snowCm: num(env.SNOW_YELLOW_CM_H, 0.2),
       snowOrangeCm: num(env.SNOW_ORANGE_CM_H, 2),
       snowRedCm: num(env.SNOW_RED_CM_H, 5),
       windYellowKmh: num(env.WIND_YELLOW_KMH, 50),

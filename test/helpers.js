@@ -351,8 +351,8 @@ export function makeConfig(overrides = {}) {
       defaultLeadHours: 3, maxLeadHours: 12,
     },
     thresholds: {
-      rainMm: 0.2, rainOrangeMm: 3, rainRedMm: 8,
-      snowCm: 0.3, snowOrangeCm: 2, snowRedCm: 5,
+      rainMm: 0.15, rainOrangeMm: 3, rainRedMm: 8,
+      snowCm: 0.2, snowOrangeCm: 2, snowRedCm: 5,
       windYellowKmh: 50, windOrangeKmh: 70, windRedKmh: 90,
       heatYellowC: 30, heatOrangeC: 35, heatRedC: 39,
       coldYellowC: -12, coldOrangeC: -20, coldRedC: -26,

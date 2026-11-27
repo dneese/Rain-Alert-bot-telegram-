@@ -34,12 +34,13 @@ export function normalizeLang(lang) {
   return LOCALES[base] ? base : 'uk';
 }
 
-export function t(lang, key, params = {}) {
+export function t(lang, key, params = {}, fallback = null) {
   const base = normalizeLang(lang);
   const table = LOCALES[base] || LOCALES.en;
   let value = table[key];
   if (value === undefined) value = LOCALES.en[key];
-  if (value === undefined) return key;
+  if (value === undefined && fallback !== null && fallback !== undefined) value = fallback;
+  if (value === undefined || value === null) return key;
   if (params && typeof params === 'object') {
     value = value.replace(/\{(\w+)\}/g, (m, name) => (
       Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : m

@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 今、猛暑です',
   soon_cold_now: '🥶 今、寒冷です',
   soon_now_note: '現在も継続中',
-};
+
+  soon_expected_title: '🌦 予想：{what}',};

@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 Kánkula most',
   soon_cold_now: '🥶 Fagy most',
   soon_now_note: 'most tart',
-};
+
+  soon_expected_title: '🌦 Várható: {what}',};

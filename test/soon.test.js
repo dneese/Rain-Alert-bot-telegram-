@@ -44,7 +44,9 @@ function makePayload(opts = {}) {
     daily: { time: [date] },
     current: {
       time: `${date}T12:00`, temperature_2m: 5, apparent_temperature: 3,
-      precipitation: 0, weather_code: 0, wind_speed_10m: 8, wind_gusts_10m: 12, is_day: 1,
+      precipitation: opts.nowRaining ? 0.4 : 0,
+      weather_code: opts.nowRaining ? 71 : 0,
+      wind_speed_10m: 8, wind_gusts_10m: 12, visibility: 10000, is_day: 1,
     },
   };
 }
@@ -230,8 +232,27 @@ test('опади, які вже тривають — попередження т
   await processLocationAlerts({ tg, store, cfg, location, subscribers, analysis, now: base });
   await processLocationAlerts({ tg, store, cfg, location, subscribers, analysis, now: base + 15 * MIN });
   assert.equal(tg.sent.length, 1);
-  assert.match(tg.sent[0].text, /Сніг уже йде/);
+  // Спостереження опадів не показує → чесніше «очікується», ніж «уже йде».
+  assert.match(tg.sent[0].text, /Очікується: сніг/);
   assert.match(tg.sent[0].text, /04:00/);
+});
+
+test('опади, які реально йдуть — «уже йде»', async () => {
+  const store = new FakeStore();
+  const tg = new FakeTelegram();
+  const cfg = makeConfig();
+  const payload = withRain(makePayload({ nowRaining: true }), 4, 10, 0.5, 71);
+  const analysis = analysisAt(payload, 7);
+  const location = { id: 1, chat_id: 100, name: 'Львів', lat: 49.84, lon: 24.01 };
+  const subscribers = [{
+    chatId: 100, lang: 'uk', settings: { lead_hours: 1, quiet_start: 23, quiet_end: 7 }, alertThreadId: null,
+  }];
+  const base = Date.UTC(2026, 10, 26, 5, 0, 0);
+
+  await processLocationAlerts({ tg, store, cfg, location, subscribers, analysis, now: base });
+  await processLocationAlerts({ tg, store, cfg, location, subscribers, analysis, now: base + 15 * MIN });
+  assert.equal(tg.sent.length, 1);
+  assert.match(tg.sent[0].text, /Сніг уже йде/);
 });
 
 test('перевірка тихих годин (ніч)', () => {

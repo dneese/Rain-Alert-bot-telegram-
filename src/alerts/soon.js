@@ -9,7 +9,7 @@ import { t } from '../i18n/index.js';
 import { esc } from '../util/html.js';
 import { h, p, ul, renderRich } from '../rich.js';
 import { rangeLabel, localParts } from '../util/time.js';
-import { dayLabel } from './overview.js';
+import { dayLabel, kindTitle } from './overview.js';
 
 const KIND_PRIORITY = { storm: 3, snow: 2, rain: 1 };
 
@@ -88,14 +88,20 @@ export function findDangerWindows(analysis, horizonHours = 24) {
   return out;
 }
 
-function alertTitle(kind, lang, ongoing = false) {
-  if (ongoing) {
-    if (kind === 'storm') return t(lang, 'soon_storm_now');
-    if (kind === 'snow') return t(lang, 'soon_snow_now');
-    if (kind === 'wind') return t(lang, 'soon_wind_now');
-    if (kind === 'heat') return t(lang, 'soon_heat_now');
-    if (kind === 'cold') return t(lang, 'soon_cold_now');
-    return t(lang, 'soon_rain_now');
+function alertTitle(kind, lang, state = 'future') {
+  if (state === 'now') {
+    const key = `soon_${kind}_now`;
+    const fallback = kind === 'storm' ? 'soon_storm_title'
+      : (kind === 'snow' ? 'soon_snow_title'
+        : (kind === 'wind' ? 'soon_wind_title'
+          : (kind === 'heat' ? 'soon_heat_title'
+            : (kind === 'cold' ? 'soon_cold_title' : 'soon_rain_title'))));
+    return t(lang, key, {}, fallback);
+  }
+  if (state === 'expected') {
+    // Вікно вже почалося, але спостереження опадів не показує:
+    // чесніше сказати «очікується», ніж «уже йде».
+    return t(lang, 'soon_expected_title', { what: kindTitle(kind, lang) });
   }
   if (kind === 'storm') return t(lang, 'soon_storm_title');
   if (kind === 'snow') return t(lang, 'soon_snow_title');
@@ -122,7 +128,7 @@ function severityText(severity, lang) {
 
 export function buildAlertModel(opts) {
   const {
-    kind, win, place, lang, severity, metric, todayKey, ongoing = false,
+    kind, win, place, lang, severity, metric, todayKey, ongoing = false, state = 'future',
   } = opts;
   const when = `${dayLabel(win.dateKey, todayKey || win.dateKey, lang)}, ${rangeLabel(win.startHour, Math.min(win.endHour + 1, 24))}`;
 
@@ -155,7 +161,7 @@ export function buildAlertModel(opts) {
 
   // Одне повідомлення — одна думка: ЩО → КОЛИ → НАСКІЛЬКИ → ЩО РОБИТИ.
   const blocks = [];
-  blocks.push(h(2, alertTitle(kind, lang, ongoing)));
+  blocks.push(h(2, alertTitle(kind, lang, state)));
   blocks.push(p(`📍 <b>${esc(place)}</b>`));
   blocks.push(p(`📅 <b>${esc(when)}</b>`));
   if (ongoing) blocks.push(p(`<i>${esc(t(lang, 'soon_now_note'))}</i>`));
@@ -176,7 +182,7 @@ export function buildAlertText(opts) {
 export async function maybeSendAlert(opts) {
   const {
     tg, store, cfg, chatId, lang, locationId, kind, win, severity,
-    metric, place, todayKey, now = Date.now(), ongoing = false,
+    metric, place, todayKey, now = Date.now(), ongoing = false, state = 'future',
   } = opts;
 
   const key = `soon|${chatId}|${locationId}|${win.dateKey}|${win.startHour}|${kind}`;
@@ -209,7 +215,7 @@ export async function maybeSendAlert(opts) {
     }
   }
 
-  const model = buildAlertModel({ kind, win, place, lang, severity, metric, todayKey, ongoing });
+  const model = buildAlertModel({ kind, win, place, lang, severity, metric, todayKey, ongoing, state });
   try {
     await tg.sendModel(chatId, model, {
       disable_notification: severity < 3,
@@ -248,6 +254,14 @@ export async function processLocationAlerts(opts) {
   const localHour = localParts(now, analysis.utcOffsetSec).hour;
   const todayKey = analysis.now.dateKey;
 
+  // Чи опади йдуть ПРЯМО зараз (за спостереженням, а не за прогнозом).
+  const cur = analysis.current || null;
+  const precipNow = Boolean(cur && (
+    (cur.precipMm !== null && cur.precipMm !== undefined && cur.precipMm > 0)
+    || ['drizzle', 'rain', 'heavy_rain', 'snow', 'heavy_snow', 'sleet', 'thunder', 'hail']
+      .includes(cur.kind)
+  ));
+
   for (const sub of subscribers) {
     const settings = sub.settings;
     const lead = settings.lead_hours || cfg.alerts.defaultLeadHours;
@@ -259,6 +273,8 @@ export async function processLocationAlerts(opts) {
     const soon = findSoonWindow(analysis, lead);
     if (soon) {
       const metric = windowMetric(analysis, soon);
+      // Стан вікна: «наближається» / «уже йде» / «очікується».
+      const state = !soon.ongoing ? 'future' : (precipNow ? 'now' : 'expected');
       const res = await maybeSendAlert({
         tg, store, cfg,
         chatId: sub.chatId,
@@ -272,6 +288,7 @@ export async function processLocationAlerts(opts) {
         todayKey,
         now,
         ongoing: Boolean(soon.ongoing),
+        state,
       });
       results.push({ chatId: sub.chatId, kind: soon.kind, ...res });
     }
@@ -293,6 +310,7 @@ export async function processLocationAlerts(opts) {
         todayKey,
         now,
         ongoing: Boolean(danger.ongoing),
+        state: danger.ongoing ? (precipNow ? 'now' : 'expected') : 'future',
       });
       results.push({ chatId: sub.chatId, kind: danger.kind, ...res });
     }

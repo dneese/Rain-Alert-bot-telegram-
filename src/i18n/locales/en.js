@@ -160,4 +160,5 @@ export default {
   soon_heat_now: '🥵 Heat right now',
   soon_cold_now: '🥶 Freezing right now',
   soon_now_note: 'ongoing right now',
-};
+
+  soon_expected_title: '🌦 Expected: {what}',};

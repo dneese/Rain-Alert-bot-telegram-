@@ -160,4 +160,5 @@ export default {
   soon_heat_now: '🥵 Спека вже зараз',
   soon_cold_now: '🥶 Мороз уже зараз',
   soon_now_note: 'триває зараз',
-};
+
+  soon_expected_title: '🌦 Очікується: {what}',};

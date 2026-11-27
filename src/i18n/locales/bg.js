@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 Горещина сега',
   soon_cold_now: '🥶 Мраз сега',
   soon_now_note: 'продължава сега',
-};
+
+  soon_expected_title: '🌦 Очаква се: {what}',};

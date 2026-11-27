@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 Caniculă acum',
   soon_cold_now: '🥶 Ger acum',
   soon_now_note: 'continuă acum',
-};
+
+  soon_expected_title: '🌦 Se așteaptă: {what}',};

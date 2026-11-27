@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 Caldo in corso',
   soon_cold_now: '🥶 Gelo in corso',
   soon_now_note: 'in corso adesso',
-};
+
+  soon_expected_title: '🌦 Previsto: {what}',};

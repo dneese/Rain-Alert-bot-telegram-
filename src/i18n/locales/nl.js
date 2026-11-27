@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 Hitte nu',
   soon_cold_now: '🥶 Vorst nu',
   soon_now_note: 'gaat nu door',
-};
+
+  soon_expected_title: '🌦 Verwacht: {what}',};

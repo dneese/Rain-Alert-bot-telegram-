@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 חום כעת',
   soon_cold_now: '🥶 קור כעת',
   soon_now_note: 'ממשיך כעת',
-};
+
+  soon_expected_title: '🌦 צפוי: {what}',};

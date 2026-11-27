@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 Sıcak şu anda',
   soon_cold_now: '🥶 Don şu anda',
   soon_now_note: 'şu anda sürüyor',
-};
+
+  soon_expected_title: '🌦 Beklenen: {what}',};

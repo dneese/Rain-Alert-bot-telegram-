@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 حرارة شديدة الآن',
   soon_cold_now: '🥶 صقيع الآن',
   soon_now_note: 'مستمر الآن',
-};
+
+  soon_expected_title: '🌦 متوقع: {what}',};

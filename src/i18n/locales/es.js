@@ -156,4 +156,5 @@ export default {
   soon_heat_now: '🥵 Calor ahora',
   soon_cold_now: '🥶 Heladas ahora',
   soon_now_note: 'continúa ahora',
-};
+
+  soon_expected_title: '🌦 Se espera: {what}',};
