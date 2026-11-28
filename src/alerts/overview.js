@@ -29,10 +29,14 @@ const KIND_TITLE = {
 
 // Коротка назва дня: сьогодні / завтра / післязавтра.
 export function dayLabel(dateKey, todayKey, lang) {
-  if (dateKey === todayKey) return t(lang, 'day_today');
-  if (dateKey === addDays(todayKey, 1)) return t(lang, 'day_tomorrow');
-  if (dateKey === addDays(todayKey, 2)) return t(lang, 'day_after');
-  return formatStamp(`${dateKey}T12:00:00`, lang);
+  const [y, m, d] = String(dateKey).split('-').map(Number);
+  const dd = String(d).padStart(2, '0');
+  const mm = String(m).padStart(2, '0');
+  const dateStr = `${dd}.${mm}`;
+  if (dateKey === todayKey) return `${t(lang, 'day_today')} (${dateStr})`;
+  if (dateKey === addDays(todayKey, 1)) return `${t(lang, 'day_tomorrow')} (${dateStr})`;
+  if (dateKey === addDays(todayKey, 2)) return `${t(lang, 'day_after')} (${dateStr})`;
+  return dateStr;
 }
 
 export function addDays(dateKey, n) {

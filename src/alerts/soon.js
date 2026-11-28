@@ -47,29 +47,37 @@ export function windowMetric(analysis, win) {
   return { maxPrecip, maxProb, maxGust, maxTemp, minTemp, minVisibility };
 }
 
-// Ближнє вікно з опадами/грозою (в межах leadHours).
+// Ближнє вікно з опадами/грозою/вітром/жарою/холодом (в межах leadHours).
 //
 // ВАЖЛИВО: враховуємо і вікна, які вже ТРИВАЮТЬ зараз. Інакше
-// користувач не отримує попередження, коли нічого не працювало (напр.
-// ніч у тиші) — а погода вже змінилася. Ключ дедуплікації не дає
-// надіслати таке попередження двічі.
-export function findSoonWindow(analysis, leadHours) {
+// користувач не отримує попередження, коли ніч у тиші — а погода вже змінилася.
+// Ключ дедуплікації не дає надіслати таке попередження двічі.
+//
+// Повертає масив всіх кандидатів (відсортованих), а не лише першого,
+// щоб користувач дізнався про всі небезпеки в одному запуску.
+export function findSoonWindows(analysis, leadHours) {
   const candidates = [];
   for (const win of analysis.windows) {
-    if (!['rain', 'snow', 'storm'].includes(win.type)) continue;
+    if (!['rain', 'snow', 'storm', 'wind', 'heat', 'cold'].includes(win.type)) continue;
     const hoursUntil = win.absStart - analysis.nowAbs;
     const ongoing = hoursUntil <= 0 && win.absEnd >= analysis.nowAbs;
     if (hoursUntil > leadHours) continue;
     if (hoursUntil < 1 && !ongoing) continue;
     candidates.push({ ...win, kind: win.type, hoursUntil, ongoing });
   }
-  if (!candidates.length) return null;
+  if (!candidates.length) return [];
   candidates.sort((a, b) => (
     a.absStart - b.absStart
     || (KIND_PRIORITY[b.kind] || 0) - (KIND_PRIORITY[a.kind] || 0)
     || b.severity - a.severity
   ));
-  return candidates[0];
+  return candidates;
+}
+
+// Backward-compatible alias:returns first soon window (for tests and old callers).
+export function findSoonWindow(analysis, leadHours) {
+  const wins = findSoonWindows(analysis, leadHours);
+  return wins.length ? wins[0] : null;
 }
 
 // Небезпечні явища (вітер/жара/холод/гроза) на найближчі 24 год.
@@ -278,8 +286,9 @@ export async function processLocationAlerts(opts) {
       continue;
     }
 
-    const soon = findSoonWindow(analysis, lead);
-    if (soon) {
+    const soonWindows = findSoonWindows(analysis, lead);
+    const soonKinds = new Set(soonWindows.map((w) => w.kind));
+    for (const soon of soonWindows) {
       const metric = windowMetric(analysis, soon);
       // Стан вікна: «наближається» / «уже йде» / «очікується».
       const state = !soon.ongoing ? 'future' : (precipNow ? 'now' : 'expected');
@@ -302,8 +311,8 @@ export async function processLocationAlerts(opts) {
     }
 
     for (const danger of findDangerWindows(analysis, 24)) {
-      // Гроза вже покривається «наближається»-вікном — не дублюємо.
-      if (danger.kind === 'storm' && soon && soon.kind === 'storm') continue;
+      // Гроза/вітер/жара/холод вже покривається «наближається»-вікном — не дублюємо.
+      if (soonKinds.has(danger.kind)) continue;
       const metric = windowMetric(analysis, danger);
       const res = await maybeSendAlert({
         tg, store, cfg,

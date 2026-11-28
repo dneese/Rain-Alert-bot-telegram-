@@ -59,24 +59,24 @@ export function buildConfig(env = {}) {
       maxLeadHours: num(env.MAX_LEAD_HOURS, 12),
     },
 
-    // Пороги небезпеки (наближено до української шкали попереджень).
+    // Пороги небезпеки (узгоджені з Apps Script-ботом «Підписка на дощ»).
     thresholds: {
-      // Мета — попередити, що опади починаються, навіть якщо вони невеликі.
-      // Тому жовтий поріг низький: 0.15 мм/год дощу або 0.2 см снігу.
-      // Це «слабке» попередження (рівень 1); сильніші опади дають рівні 2–3.
-      rainMm: num(env.RAIN_THRESHOLD_MM, 0.15),         // мінімум для «опади»
-      rainOrangeMm: num(env.RAIN_ORANGE_MM_H, 3),
+      // Мінімум для «опади»: 0.5 мм/год (замість 0.15 — щоб не спамити мрякою).
+      rainMm: num(env.RAIN_THRESHOLD_MM, 0.5),
+      rainOrangeMm: num(env.RAIN_ORANGE_MM_H, 2.5),
       rainRedMm: num(env.RED_RAIN_MM_H, 8),
-      snowCm: num(env.SNOW_YELLOW_CM_H, 0.2),
+      snowCm: num(env.SNOW_YELLOW_CM_H, 0.5),
       snowOrangeCm: num(env.SNOW_ORANGE_CM_H, 2),
       snowRedCm: num(env.SNOW_RED_CM_H, 5),
+      // Вітер: 14/20/25 м/с → 50/72/90 км/год.
       windYellowKmh: num(env.WIND_YELLOW_KMH, 50),
-      windOrangeKmh: num(env.WIND_ORANGE_KMH, 70),
+      windOrangeKmh: num(env.WIND_ORANGE_KMH, 72),
       windRedKmh: num(env.WIND_REED_KMH, 90),
-      heatYellowC: num(env.HEAT_YELLOW_C, 30),
+      // Спека/мороз: 33/35 °C і −15/−20 °C.
+      heatYellowC: num(env.HEAT_YELLOW_C, 33),
       heatOrangeC: num(env.HEAT_ORANGE_C, 35),
       heatRedC: num(env.HEAT_RED_C, 39),
-      coldYellowC: num(env.COLD_YELLOW_C, -12),
+      coldYellowC: num(env.COLD_YELLOW_C, -15),
       coldOrangeC: num(env.COLD_ORANGE_C, -20),
       coldRedC: num(env.COLD_RED_C, -26),
       fogM: num(env.FOG_METERS, 500),

@@ -290,13 +290,34 @@ async function handleLocationMessage(env, chatId, location, lang) {
     return;
   }
 
-  const name = pending && pending.action === 'add_location' && pending.payload
-    ? JSON.parse(pending.payload).name
-    : `${location.latitude.toFixed(2)}, ${location.longitude.toFixed(2)}`;
-  await store.addLocation(chatId, name, location.latitude, location.longitude, true);
-  if (pending) await store.clearPending(chatId);
+  // Якщо користувач натиснув «Додати локацію», але ім'я не вказано —
+  // просимо назву, а не зберігаємо null.
+  if (pending && pending.action === 'add_location') {
+    let name = null;
+    if (pending.payload) {
+      try { name = JSON.parse(pending.payload).name; } catch (e) { name = null; }
+    }
+    if (!name) {
+      await store.setPending(chatId, 'location_name', JSON.stringify({ lat: location.latitude, lon: location.longitude }), 30 * 60 * 1000);
+      await tg.sendMessage(chatId, t(userLang, 'location_ask_name'), {
+        reply_markup: backMenu(userLang),
+      });
+      return;
+    }
+    await store.addLocation(chatId, name, location.latitude, location.longitude, true);
+    await store.clearPending(chatId);
+    const locations = await store.listLocations(chatId);
+    await tg.sendMessage(chatId, t(userLang, 'location_saved', { place: name }), {
+      reply_markup: locationsMenu(userLang, locations),
+    });
+    return;
+  }
+
+  // Немає очікування — зберігаємо з координатами як ім'ям.
+  const fallbackName = `${location.latitude.toFixed(2)}, ${location.longitude.toFixed(2)}`;
+  await store.addLocation(chatId, fallbackName, location.latitude, location.longitude, true);
   const locations = await store.listLocations(chatId);
-  await tg.sendMessage(chatId, t(userLang, 'location_saved', { place: name }), {
+  await tg.sendMessage(chatId, t(userLang, 'location_saved', { place: fallbackName }), {
     reply_markup: locationsMenu(userLang, locations),
   });
 }
