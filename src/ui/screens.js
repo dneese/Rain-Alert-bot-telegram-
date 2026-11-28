@@ -154,8 +154,7 @@ export function buildNowcastScreen(opts) {
       bits.push(`${t(lang, 'card_now_gust')} ${Math.round(current.gustKmh)} ${t(lang, 'unit_kmh')}`);
     }
     if (bits.length) {
-      const src = currentSource ? ` <i>(${esc(currentSource)})</i>` : '';
-      blocks.push(p(`🌡 ${esc(bits.join(' · '))}${src}`));
+      blocks.push(p(`🌡 ${esc(bits.join(' · '))}`));
     }
   }
 

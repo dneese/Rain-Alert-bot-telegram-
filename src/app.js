@@ -149,7 +149,12 @@ async function sendMain(env, chatId, lang) {
 //  2) надсилаємо фінальний rich-екран (чернетка зникає автоматично).
 async function answerNowcast(env, chatId, lang, loc, opts = {}) {
   const { tg } = env;
-  await tg.sendThinkingDraft(chatId);
+  // Чернетку надсилаємо тільки коли створюємо НОВЕ повідомлення.
+  // Коли редагуємо існуюче (opts.edit + opts.messageId) — чернетка не потрібна,
+  // інакше в чаті залишається й чернетка, і результат.
+  if (!(opts.edit && opts.messageId)) {
+    await tg.sendThinkingDraft(chatId);
+  }
   // Ручний запит → свіжі дані (старіші за 15 хв — оновлюємо).
   const result = await nowcastForLocation(env, loc, { chatId, lang, fresh: true });
   const model = buildNowcastScreen({
