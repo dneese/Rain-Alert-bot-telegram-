@@ -2,7 +2,7 @@
 
 ## Загальна інформація
 - Репозиторій: `https://github.com/dneese/Rain-Alert-bot-telegram-`
-- Бот: `@PogodaAlert_bot` (токен `[TOKEN_REDACTED]` в CF secrets)
+- Бот: `@PogodaAlert_bot` (токен у CF secrets `TELEGRAM_BOT_TOKEN`, не публікувати)
 - Worker: `rain-alert-bot` на `https://rain-alert-bot.kikikiska.workers.dev`
 - D1 база: `pogoda-alert-db` (`55c77f38-7636-452c-8698-ac32a9dfaabb`)
 - Cron: `*/15 * * * *` (кожні 15 хвилин)
