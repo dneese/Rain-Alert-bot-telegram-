@@ -1,10 +1,10 @@
-// Екрани бота — простий і зрозумілий інтерфейс.
+// Екрани бота — компактний мобільний дизайн.
 //
 // Правила дизайну:
-//  1. Одне повідомлення = одна думка. Без таблиць «на око», без шуму.
-//  2. Спершу — відповідь (можна виходити? / що небезпечне?), далі — деталі.
-//  3. Деталі — тільки якщо вони потрібні для рішення.
-//  4. Емодзі кодують небезпеку (🟡 🟠 🔴), а не прикрашають текст.
+//  1. Одне повідомлення = одна думка.
+//  2. Компактно для мобільного екрана (мінімум прокручування).
+//  3. Спершу — відповідь, далі — деталі.
+//  4. Емодзі кодують небезпеку (🟡 🟠 🟢 🔴), а не прикрашають текст.
 
 import { t } from '../i18n/index.js';
 import { esc } from '../util/html.js';
@@ -24,9 +24,14 @@ function sourceLine(lang, source) {
   return `📡 ${t(lang, 'sources_line', { source: sourceLabel(lang, source) })}`;
 }
 
+// Короткий футер (без дублювання джерела на кожному екрані).
+function shortFooter(lang, source, updatedAt, tzOffsetSec = 0, version = '') {
+  const ver = version ? ` · v${esc(version)}` : '';
+  return `${sourceLine(lang, source)} · 🕒 ${esc(formatStamp(updatedAt, lang, tzOffsetSec))}${ver}`;
+}
+
 // ---------- Дашборд ----------
 
-// rows: [{ name, temp, risk, default }]
 export function buildDashboard(opts) {
   const {
     lang, locations = [], rows = [], settings = {}, paused = false,
@@ -35,19 +40,20 @@ export function buildDashboard(opts) {
 
   const blocks = [];
   blocks.push(h(2, t(lang, 'dash_title')));
-  blocks.push(p(`<i>${esc(t(lang, 'dash_subtitle'))}</i>`));
 
   if (!locations.length) {
     blocks.push(p(`<b>${esc(t(lang, 'location_needed'))}</b>`));
+    blocks.push(footer(shortFooter(lang, source, updatedAt, tzOffsetSec, version)));
     return blocks;
   }
 
   const lines = rows.length ? rows : locations.map((loc) => ({ name: loc.name, temp: '' }));
   for (const row of lines) {
-    const name = row.default ? `⭐ ${row.name}` : row.name;
-    const temp = row.temp ? ` · ${row.temp}` : '';
-    const risk = row.risk ? ` · ${row.risk}` : '';
-    blocks.push(p(`📍 <b>${esc(name)}</b>${esc(temp)}${esc(risk)}`));
+    const star = row.default ? '⭐ ' : '';
+    const name = esc(row.name);
+    const temp = row.temp ? ` · ${esc(row.temp)}` : '';
+    const risk = row.risk ? ` · ${esc(row.risk)}` : '';
+    blocks.push(p(`${star}<b>${name}</b>${temp}${risk}`));
   }
 
   if (paused) {
@@ -62,7 +68,7 @@ export function buildDashboard(opts) {
   ].join(' · ');
 
   blocks.push(details(t(lang, 'dash_settings_sum'), [p(facts)]));
-  blocks.push(footer(`${sourceLine(lang, source)} · 🕒 ${esc(formatStamp(updatedAt, lang, tzOffsetSec))} · v${esc(version)}`));
+  blocks.push(footer(shortFooter(lang, source, updatedAt, tzOffsetSec, version)));
 
   return blocks;
 }
@@ -114,7 +120,6 @@ export function buildOwmScreen(opts) {
   } else {
     blocks.push(p(`🔒 ${esc(t(lang, 'owm_none'))}`));
   }
-  blocks.push(p(`<i>https://openweathermap.org/api</i>`));
   return blocks;
 }
 
@@ -130,7 +135,7 @@ export function buildNowcastScreen(opts) {
 
   if (!nowcast || !nowcast.available) {
     blocks.push(p(`<b>${esc(t(lang, 'now_unknown'))}</b>`));
-    blocks.push(footer(`${sourceLine(lang, source)} · 🕒 ${esc(formatStamp(updatedAt, lang, tzOffsetSec))}`));
+    blocks.push(footer(shortFooter(lang, source, updatedAt, tzOffsetSec)));
     return blocks;
   }
 
@@ -162,7 +167,7 @@ export function buildNowcastScreen(opts) {
   const rain = precipLine(nowcast, lang);
   if (rain) blocks.push(p(rain));
 
-  blocks.push(footer(`${sourceLine(lang, source)} · 🕒 ${esc(formatStamp(updatedAt, lang, tzOffsetSec))}`));
+  blocks.push(footer(shortFooter(lang, source, updatedAt, tzOffsetSec)));
   return blocks;
 }
 
@@ -237,12 +242,13 @@ export function nowcastVerdict(nowcast, lang) {
 // ---------- Про бот ----------
 
 export function buildAboutScreen(opts) {
-  const { lang, version = '', settings = {}, hasKey = false, source = 'om' } = opts;
+  const { lang, version = '', settings = {}, hasKey = false, source = 'om', updatedAt = 0, tzOffsetSec = 0 } = opts;
   const interval = settings.interval_min || 15;
   return [
     h(2, `🌦 ${t(lang, 'dash_title')}`),
     p(t(lang, 'about_text', { version, interval, value: interval })),
     p(sourceLine(lang, source)),
+    footer(shortFooter(lang, source, updatedAt, tzOffsetSec, version)),
   ];
 }
 
