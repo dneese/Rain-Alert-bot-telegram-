@@ -71,7 +71,7 @@ test('simple fallback: таблиця стає текстом, details — ци�
   assert.ok(!text.includes('<details'), 'у звичайному повідомленні немає details');
 });
 
-test('огляд небезпечних явищ: без таблиць, назва екранується один раз', () => {
+test('огляд небезпечних явищ: таблиця, назва екранується один раз', () => {
   const model = buildOverviewModel({
     lang: 'uk',
     places: [{
@@ -97,7 +97,7 @@ test('огляд небезпечних явищ: без таблиць, наз�
   assert.ok(html.includes(`Київ ${AMP}amp; Ко`), 'назва локації екранується один раз');
   assert.ok(!html.includes(DOUBLE_ESCAPED), 'немає подвійного екранування');
   assert.ok(!html.includes('<br'), 'немає <br> — Telegram не підтримує');
-  assert.ok(!html.includes('<table'), 'в огляді немає таблиць');
+  assert.ok(html.includes('<table'), 'в огляді є таблиця подій');
   assert.match(html, /<footer/);
   assert.ok(!renderSimple(model).includes('<footer'), 'у fallback-режимі footer — курсив');
 });

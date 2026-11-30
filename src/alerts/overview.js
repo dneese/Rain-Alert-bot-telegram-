@@ -6,7 +6,7 @@
 
 import { t } from '../i18n/index.js';
 import { esc } from '../util/html.js';
-import { h, p, footer } from '../rich.js';
+import { h, p, table, hr, footer } from '../rich.js';
 import { formatStamp, rangeLabel } from '../util/time.js';
 import { SEV_ICON } from '../ui/screens.js';
 
@@ -107,21 +107,28 @@ export function buildOverviewModel(opts) {
     const temp = place.temp ? ` · 🌡 ${esc(place.temp)}` : '';
     blocks.push(p(`📍 <b>${esc(place.name)}</b>${temp}`));
 
-    // Таблиця подій для цієї локації.
-    const rows = [];
-    rows.push(`📅 Дата | ⏰ Час | ☁️ Явище | ⚠️ Рівень | 📊 Деталі`);
-    rows.push('--- | --- | --- | --- | ---');
-    for (const ev of place.events) {
-      const when = `${dayLabel(ev.dateKey, todayKey, lang)}, ${rangeLabel(ev.startHour, Math.min(ev.endHour + 1, 24))}`;
+    // Таблиця подій для цієї локації (Telegram Rich Messages table block).
+    const rows = place.events.map((ev) => {
+      const datePart = dayLabel(ev.dateKey, todayKey, lang);
+      const timePart = rangeLabel(ev.startHour, Math.min(ev.endHour + 1, 24));
       const icon = SEV_ICON[ev.severity] || '🟡';
       const level = severityShort(ev.severity, lang);
       const kind = kindTitle(ev.kind || ev.type, lang);
       const mline = metricLine(ev.metric, ev.kind || ev.type, lang);
-      const details = mline ? ` · ${mline}` : '';
-      rows.push(`${icon} ${esc(when)} | ${esc(kind)} | ${esc(level)}${details}`);
-    }
-    blocks.push(p(rows.join('\n')));
-    blocks.push(p('')); // пустий рядок між місцями
+      return [
+        `${icon} ${esc(datePart)}`,
+        esc(timePart),
+        esc(kind),
+        esc(level),
+        mline ? esc(mline) : '—',
+      ];
+    });
+    blocks.push(table(
+      ['📅 Дата', '⏰ Час', '☁️ Явище', '⚠️ Рівень', '📊 Деталі'],
+      rows,
+      { caption: '', striped: true, compact: true, bordered: true },
+    ));
+    blocks.push(hr()); // роздільник між місцями
   }
 
   if (stale) {
