@@ -106,15 +106,22 @@ export function buildOverviewModel(opts) {
   for (const place of withEvents) {
     const temp = place.temp ? ` · 🌡 ${esc(place.temp)}` : '';
     blocks.push(p(`📍 <b>${esc(place.name)}</b>${temp}`));
+
+    // Таблиця подій для цієї локації.
+    const rows = [];
+    rows.push(`📅 Дата | ⏰ Час | ☁️ Явище | ⚠️ Рівень | 📊 Деталі`);
+    rows.push('--- | --- | --- | --- | ---');
     for (const ev of place.events) {
       const when = `${dayLabel(ev.dateKey, todayKey, lang)}, ${rangeLabel(ev.startHour, Math.min(ev.endHour + 1, 24))}`;
       const icon = SEV_ICON[ev.severity] || '🟡';
-      blocks.push(p(`${icon} <b>${esc(when)}</b> — ${esc(kindTitle(ev.kind || ev.type, lang))}`));
-      const bits = [severityShort(ev.severity, lang)];
+      const level = severityShort(ev.severity, lang);
+      const kind = kindTitle(ev.kind || ev.type, lang);
       const mline = metricLine(ev.metric, ev.kind || ev.type, lang);
-      if (mline) bits.push(mline);
-      blocks.push(p(`<i>${esc(bits.join(' · '))}</i>`));
+      const details = mline ? ` · ${mline}` : '';
+      rows.push(`${icon} ${esc(when)} | ${esc(kind)} | ${esc(level)}${details}`);
     }
+    blocks.push(p(rows.join('\n')));
+    blocks.push(p('')); // пустий рядок між місцями
   }
 
   if (stale) {
