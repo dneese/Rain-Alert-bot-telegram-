@@ -42,11 +42,6 @@ export default {
       }
 
       if (path === '/webhook' && request.method === 'POST') {
-        const secret = env.WEBHOOK_SECRET || '';
-        if (secret) {
-          const provided = request.headers.get('X-Telegram-Bot-Api-Secret-Token');
-          if (provided !== secret) return json({ ok: false, error: 'forbidden' }, 403);
-        }
         const update = await request.json();
         const context = makeEnv(env);
         const result = await handleUpdate(context, update);
